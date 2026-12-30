@@ -1,0 +1,5 @@
+# These example bytes are covered by manifest or report SHA-256 digests.
+/examples/artifact-agent.jsonl -text
+/examples/artifact-receipts.jsonl -text
+/examples/artifact-manifest.json -text
+/examples/artifacts/plate-result.csv -text
