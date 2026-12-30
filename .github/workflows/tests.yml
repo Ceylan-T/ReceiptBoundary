@@ -1,0 +1,28 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install .
+      - run: python -m unittest discover -s tests -v
+      - name: Check example exit codes
+        run: |
+          set +e
+          receiptboundary --agent examples/agent.jsonl --receipts examples/receipts.jsonl
+          late=$?
+          receiptboundary --agent examples/agent-early.jsonl --receipts examples/early-receipts.jsonl --format json
+          early=$?
+          receiptboundary --agent examples/agent.jsonl --receipts examples/no-receipts.jsonl
+          missing=$?
+          set -e
+          test "$late" = 1 && test "$early" = 0 && test "$missing" = 1
