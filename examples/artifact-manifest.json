@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "agent_sha256": "38c1c3ca91ece41ba0e2d47e837b44fba60c51b2570ecdd2c6295212b7750814",
+  "receipt_sha256": "6884b5430be768726f9c1539a337fdd673875308dd5827c49c1a5b4bc32b516d",
+  "entries": [
+    {
+      "run_id": "lab-demo-1",
+      "operation_id": "export-plate",
+      "output_id": "plate-result",
+      "effect_id": "file-effect-1",
+      "digest": "sha256:16345131a0f8e8740ad788e82800549d26b974e53531fcdc88dedf1bb36a0b6b",
+      "path": "plate-result.csv"
+    }
+  ]
+}

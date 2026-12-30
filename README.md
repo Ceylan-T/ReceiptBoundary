@@ -69,7 +69,7 @@ Additional required fields by event type:
 Identifiers are nonempty exact strings (no padding or control characters).
 Digests use `sha256:` plus 64 lowercase hex digits and refer to an immutable
 expected payload/version, not a mutable filename. The exporter calculates them;
-this tool does not open the payload. One intent per (run, operation, output);
+the default v1 audit does not open the payload. One intent per (run, operation, output);
 claims and tool outcomes require a preceding intent. A receipt before its
 intent is an anomaly. Unmatched receipts are reported, not reassigned.
 The receipt file is explicitly supplied separately from the agent file.
@@ -101,12 +101,107 @@ and no report. A reported tool error alone is not a reconciliation finding.
 **Limits:** exactly one immutable expected effect per logical output.
 This is an offline consistency check for a trusted, already-normalized bundle.
 It cannot authenticate receipt authorship, prove the collector reached the model,
-detect omitted events, establish physical execution, validate the actual payload,
+detect omitted events, establish physical execution, validate the actual payload in v1,
 guarantee exactly-once execution, or determine whether retrying is safe.
 Different provider namespaces must be normalized to globally unique effect IDs.
 It loads the bundle in memory; it is intended for modest per-run exports rather
 than large-scale telemetry streaming. A valid receipt remains a report from
 its supplied source, not proof of real-world state.
+
+## Optional local artifact verification (v2)
+
+The default two-input CLI and `audit(agent_bytes, receipt_bytes)` remain v1:
+same JSON schema, text output and exit codes. For an independent check of
+supplied payload **bytes at audit time**, opt in with both flags:
+
+```bash
+receiptboundary --agent examples/artifact-agent.jsonl --receipts examples/artifact-receipts.jsonl --artifact-manifest examples/artifact-manifest.json --artifact-root examples/artifacts --format json
+```
+
+This synthetic example exits 0: a timeout did not erase the receipt and the
+supplied CSV bytes match its digest. The manifest is a separate UTF-8 JSON
+object, with the SHA-256 hex digests of the exact raw export files (without
+a `sha256:` prefix). Every entry binds an exact full effect identity to the
+recorded digest and an explicitly relative path under the supplied root.
+The example manifest contains:
+
+```json
+{
+  "schema_version": 1,
+  "agent_sha256": "38c1c3ca91ece41ba0e2d47e837b44fba60c51b2570ecdd2c6295212b7750814",
+  "receipt_sha256": "6884b5430be768726f9c1539a337fdd673875308dd5827c49c1a5b4bc32b516d",
+  "entries": [
+    {
+      "run_id": "lab-demo-1",
+      "operation_id": "export-plate",
+      "output_id": "plate-result",
+      "effect_id": "file-effect-1",
+      "digest": "sha256:16345131a0f8e8740ad788e82800549d26b974e53531fcdc88dedf1bb36a0b6b",
+      "path": "plate-result.csv"
+    }
+  ]
+}
+```
+
+The file is read and hashed independently using raw bytes. The manifest never
+supplies evidence of an effect by itself. Its expected digest must agree with
+a recorded receipt, and every mapping must reference an existing receipt
+identity. Duplicate JSON keys, entry identities and paths, unknown identities,
+stale export hashes, invalid digests, unknown fields and ambiguous paths are
+invalid input. The report includes the exact raw manifest SHA-256 for auditing;
+it cannot prove that a manifest is authentic, or detect deliberate reassignment
+to a different file containing the same bytes.
+
+The v2 JSON report retains v1's historical `outputs` and `unmatched_receipts`
+unchanged and adds `reconciliation_has_findings` plus
+`artifact_verification`. Its scope is always `audit_time_local_bytes_only`.
+Each distinct recorded full effect identity has one entry and all redelivery
+references. Reused effect IDs with conflicting identity or digest are not
+hashed, even if a path is supplied.
+
+| Status | Meaning |
+|---|---|
+| `matching` | Supplied file bytes match the digest in the receipt |
+| `mismatched` | Supplied file bytes differ from the recorded digest |
+| `missing` | Mapped file or parent directory is absent |
+| `unmapped` | No manifest mapping was supplied for the recorded identity |
+| `receipt_conflict` | Effect ID is reused with conflicting identity or digest; no file read |
+
+In v2, exit 0 requires no reconciliation or artifact findings; exit 1
+means either kind of finding. Malformed, unsafe, unreadable or over-limit
+input still exits 2 with stderr and no report. A matching file never repairs
+an unsupported historical claim, a late receipt, an orphan receipt, or
+multiple effects. Conversely, a current mismatch does not retroactively
+invalidate what was supported by the supplied records at claim time.
+Use the collector sequence only for those historical snapshots.
+
+The optional Python interface is
+`audit_artifacts(agent_path, receipt_path, manifest_path, artifact_root)`.
+It accepts explicit local paths and returns the same v2 report or raises
+`InputError` / `OSError` for invalid or unreadable input.
+
+**Local file boundary.** Artifact verification requires POSIX directory-relative
+no-follow file access (intended for Linux/macOS where supported; no weaker
+fallback on Windows). Use a dedicated real directory containing only the
+payloads you mean to verify. Explicit export/manifest/root paths must not
+traverse symlinks (on macOS, aliases such as `/tmp` and `/var` may need their
+real absolute paths). Artifact paths use forward slashes; absolute paths,
+empty or padded components, dot/traversal components, trailing dots,
+backslashes, Windows drive/UNC syntax, controls and excessively long paths
+are rejected. Input and payload files must be distinct, regular, single-link
+files; symlinks, hardlinks, pipes, directories, and file aliases are rejected.
+Only mapped paths are accessed; no file discovery or enumeration. The
+implementation opens directories relative to descriptors without following
+symlinks and checks file and path identity before/after reading. Use a stable
+local directory: these checks are not an atomic filesystem snapshot, do not
+protect against hostile simultaneous filesystem modifications, and cannot
+establish where or when the bytes were produced.
+
+The v2 manifest limit is 1 MiB / 4096 entries, each input export limit 16 MiB,
+each artifact 64 MiB, and total artifact bytes 256 MiB. Artifacts are hashed
+in 64 KiB chunks. Over-limit input fails without a partial report. No network,
+instruments or payload execution. This is content consistency, not provider
+authentication, scientific validation, chronology, or proof of physical action.
 
 ## Why this matters
 

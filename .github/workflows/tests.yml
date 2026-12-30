@@ -24,5 +24,7 @@ jobs:
           early=$?
           receiptboundary --agent examples/agent.jsonl --receipts examples/no-receipts.jsonl
           missing=$?
+          receiptboundary --agent examples/artifact-agent.jsonl --receipts examples/artifact-receipts.jsonl --artifact-manifest examples/artifact-manifest.json --artifact-root examples/artifacts --format json
+          artifact=$?
           set -e
-          test "$late" = 1 && test "$early" = 0 && test "$missing" = 1
+          test "$late" = 1 && test "$early" = 0 && test "$missing" = 1 && test "$artifact" = 0
