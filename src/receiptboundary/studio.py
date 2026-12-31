@@ -149,22 +149,24 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.busy.acquire(blocking=False):
             self._error(503, "An import is already running.")
             return
+        # Finish the import before sending bytes: the client can submit a
+        # second request as soon as it reads the final byte of this response.
         try:
             body = self.rfile.read(length)
             if len(body) != length:
-                self._error(400, "Incomplete upload.")
-                return
-            try:
-                data = _process(body, self.server.journal)
-            except InputError as exc:
-                self._error(422, str(exc)[:512])
-                return
-            except (ValueError, RecursionError):
-                self._error(400, "Invalid UTF-8 JSON request.")
-                return
-            self._reply(200, data)
+                status, data = 400, "Incomplete upload."
+            else:
+                status, data = 200, _process(body, self.server.journal)
+        except InputError as exc:
+            status, data = 422, str(exc)[:512]
+        except (ValueError, RecursionError):
+            status, data = 400, "Invalid UTF-8 JSON request."
         finally:
             self.server.busy.release()
+        if status == 200:
+            self._reply(status, data)
+        else:
+            self._error(status, data)
 
 
 class Studio(ThreadingHTTPServer):

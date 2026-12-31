@@ -67,6 +67,22 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(data["current"]["report"], audit(AGENT, RECEIPTS))
         self.assertEqual([e["seq"] for e in data["current"]["events"]], [1, 2, 3, 5])
 
+    def test_import_slot_released_before_response(self):
+        from receiptboundary.studio import _Handler
+
+        original = _Handler._reply
+        held = []
+
+        def observe(handler, *args, **kwargs):
+            held.append(handler.server.busy.locked())
+            return original(handler, *args, **kwargs)
+
+        with patch.object(_Handler, "_reply", observe):
+            self.assertEqual(self.request()[0], 200)
+            self.assertEqual(self.request(body=b"not JSON")[0], 400)
+            self.assertEqual(self.request(body={})[0], 422)
+        self.assertEqual(held, [False, False, False])
+
     def test_two_runs_independent(self):
         status, data = self.request(body=dict(PAIR, baseline_agent=PAIR["agent"], baseline_receipts=""))
         self.assertEqual(status, 200)
