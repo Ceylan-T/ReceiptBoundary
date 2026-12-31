@@ -11,7 +11,7 @@
 它不是 Agent 运行时、重试管理器、权威台账或签名验证器。
 无需网络、模型、仪器或第三方运行依赖。
 
-## 回放工作台 · 0.3
+## 回放工作台 · 0.4
 
 **导出超时了，重试后到底写了几份？** 把 Agent 的说法和存储端回执放在一起检查。不需要模型密钥、数据库或外部服务。在项目根目录使用 Python 3.10 及以上版本：
 
@@ -43,7 +43,26 @@ receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.j
 
 生成的 HTML 可离线打开，不需要运行服务。两条回放命令预期均返回 **1**。每次请使用新的文件名和目录名。Agent、数据和响应丢失是模拟的，文件写入和建目录失败是真实的。观察器在同一进程中另行读取磁盘，不构成独立信任来源。可在 `capture/incident/results.csv/` 查看两份副本。
 
-- 时间轴只显示所选输出，拖动时保留最终结论。对比按操作和输出标识精确匹配，再逐位置比较事件类型、工具结果和摘要，不按时间或尝试编号对齐。中间插入事件会导致后续错位。基线有多个匹配时不猜测。
+### 从运行采集到 CI 检查
+
+接着上面的复现实验运行。第一条命令单独演示 [Python 采集 SDK](examples/capture_export.py)，其余命令使用 `capture/` 中的故障数据。遥测导入返回 0；回放、回归检查和摘要导出均预期返回 1，代表发现问题。每次使用新的输出名称。
+
+```bash
+python examples/capture_export.py sdk-run
+receiptboundary-otel --input examples/traces.json --agent capture/agent.jsonl --receipts capture/receipts.jsonl
+receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.jsonl --otel examples/traces.json --output traced.html
+receiptboundary-gate --agent capture/agent.jsonl --receipts capture/receipts.jsonl \
+  --baseline-agent capture/baseline-agent.jsonl --baseline-receipts capture/baseline-receipts.jsonl --format json
+receiptboundary-share --agent capture/agent.jsonl --receipts capture/receipts.jsonl --output incident.md
+```
+
+1. **采集 SDK**：`receiptboundary.capture.Capture(run_id)` 为 Agent 和观察器分配统一序号。用 `snapshot()` 同时获取两份记录，或导出到新目录。单进程内存采集，线程安全，不是持久化日志。应另外检查存储端，工具返回不等于回执。
+2. **All events → Triage**：跨输出筛选，点击跳转到对应声明或回执。同一问题可能同时影响意图和声明，演示中 3 个异常输出对应 5 条诊断。每条最多保留 32 个证据引用，核查建议不等于已查明原因。
+3. **OpenTelemetry**：在 Import logs 中选填当前运行的 [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/) 或指定 `--otel`。支持 resourceSpans 对象或 JSONL、十六进制 ID 和数字状态码，最多 4096 个 span、16 MiB。使用字符串属性 `receiptboundary.run_id`、`receiptboundary.operation_id`、`receiptboundary.output_id`、`receiptboundary.attempt_id`。只有唯一精确匹配才关联到工具调用。耗时不决定采集顺序或审计结论。服务名和追踪 ID 可能敏感，演示遥测为合成数据。
+4. **回归检查**：两侧各提供一次运行的 v1 证据。按输出、代码和阶段比较，问题计数增加、输出消失或声明数量减少均返回 1；0 仅表示未检测到回归，不代表没有遗留问题。其他地方的修复不能抵消新增问题。输入无效返回 2。多运行或含制品核验的报告不参与门禁判定。跨运行需使用稳定的操作与输出标识。resolved 包括计数下降和完全消除两种情况。
+5. **Share incident**：先预览当前运行的 Markdown 摘要，再决定是否保存。省略原始标识、摘要哈希、路径和事件正文，计数和模式仍可能暴露身份。完整 JSON 和 HTML 包含敏感数据，不会自动发布。
+
+- Compare runs 先匹配操作和输出，再按事件特征用最长公共子序列对齐（最多 200 万个单元格）。重复事件可能有多种对齐方式，请回看原始事件核实 ID。
 - 退出码只取决于当前运行：**0** 无发现、**1** 有发现、**2** 输入或生成失败。基线文件可成对省略。核对当前文件字节请加下文的制品参数。HTML 内含两份运行的事件，请妥善保管。保存到制品根目录外支持硬链接的文件系统，不覆盖旧文件。
 - 每次运行最多 4096 个事件、每个导出文件 16 MiB，序号上限为 2^53−1。过多的声明与重复回执组合可能被拒绝。工作台的 JSON 请求上限为 8 MiB，返回报告上限为 32 MiB；离线 HTML 内嵌 JSON 上限为 64 MiB。大日志应按完整操作和关联证据导出，不要任意截断。
 

@@ -7,7 +7,7 @@ import sys
 from threading import Lock
 
 from .audit import InputError, _unique
-from .replay import build_bundle, demo_bundle, render
+from .replay import build_bundle, demo_bundle, enrich, render
 
 MAX_BODY = 8 * 1024 * 1024
 MAX_REPORT = 32 * 1024 * 1024
@@ -23,7 +23,7 @@ def _process(body):
     obj = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
     pair = {"agent", "receipts"}
     both = pair | {"baseline_agent", "baseline_receipts"}
-    if not isinstance(obj, dict) or set(obj) not in (pair, both):
+    if not isinstance(obj, dict) or (set(obj) - {"otel"}) not in (pair, both):
         raise InputError("Provide agent and receipts; include both baseline fields or neither.")
     if not all(isinstance(v, str) for v in obj.values()):
         raise InputError("Each export must be a JSONL string.")
@@ -35,7 +35,8 @@ def _process(body):
             label = "Baseline" if prefix else "Current"
             raise InputError(f"{label}: {error}") from error
 
-    result = {"current": load(""), "baseline": load("baseline_") if set(obj) == both else None}
+    result = {"current": load(""), "baseline": load("baseline_") if both <= set(obj) else None}
+    enrich(result, obj["otel"].encode() if "otel" in obj else None)
     # Claim snapshots can repeat evidence. Bound expanded output as well as uploads.
     output = bytearray()
     for fragment in json.JSONEncoder(separators=(",", ":")).iterencode(result):

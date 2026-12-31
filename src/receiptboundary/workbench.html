@@ -38,11 +38,12 @@ label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;
 @media(max-width:760px){.layout,.cols{grid-template-columns:1fr}.panel{padding:12px}aside #list{max-height:230px;overflow:auto}header span{display:none}.push{margin-left:0}}
 @media print{header,aside,nav,#controls,button#save{display:none}.layout{display:block}.event{break-inside:avoid}}
 </style>
-<header>◈ ReceiptBoundary <span> / REPLAY STUDIO</span><button class="push" id="open" hidden>Import logs</button><button id="save">Export audit JSON</button></header>
+<header>◈ ReceiptBoundary <span> / REPLAY STUDIO</span><button class="push" id="open" hidden>Import logs</button><button id="brief">Share incident</button><button id="save">Full JSON · sensitive</button></header>
 <main>
 <div class="eyebrow">Investigation · Current bundle</div>
 <h1 id="title"></h1>
 <div class="row" id="metrics"></div>
+<div class="cols" id="context"></div>
 <div class="layout">
 <aside class="panel"><h2>Outputs</h2>
 <input type="search" id="search" placeholder="Search run, task or file" aria-label="Search outputs">
@@ -50,18 +51,25 @@ label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;
 <div id="list"></div>
 </aside>
 <section class="panel">
-<nav><button id="timeline">Replay</button><button id="compare">Compare runs</button><button id="evidence">Audit evidence</button></nav>
+<nav><button id="timeline">Replay</button><button id="global">All events</button><button id="triage">Triage</button><button id="compare">Compare runs</button><button id="evidence">Audit evidence</button></nav>
 <hr style="border:0;border-top:1px solid #e1e6ef;margin:16px 0">
 <div id="view"></div>
 </section></div>
 <p class="sub">Collector order, not wall time. A receipt is a recorded effect, not proof of authenticity. A missing receipt does not establish that a retry is safe. Replay never executes tools.</p>
 </main>
+<dialog id="shareDialog">
+<h2>Share an incident summary</h2>
+<p>Current run only. Identifiers, hashes and paths are omitted. Counts and patterns can still identify an incident. Review before sharing.</p>
+<pre id="preview"></pre>
+<button id="dismiss">Close</button> <button class="primary" id="downloadBrief">Download Markdown</button>
+</dialog>
 <dialog id="importer">
 <h2>Open local JSONL files</h2>
 <p>Drop a file into each field or choose it. The local Python process checks the bundle in memory. No remote upload.</p>
 <form id="load">
 <label>Current · agent<input required type="file" name="agent"></label>
 <label>Current · receipts (can be empty)<input required type="file" name="receipts"></label>
+<label>Current · optional OTLP traces (JSON / JSONL)<input type="file" name="otel"></label>
 <details><summary>Compare with a baseline</summary>
 <label>Baseline · agent<input type="file" name="baseline_agent"></label>
 <label>Baseline · receipts<input type="file" name="baseline_receipts"></label></details>
@@ -118,12 +126,13 @@ const flagged = o => verdict(o)!=='Supported';
 const names = {intent:'Intent',tool_outcome:'Tool',claim:'Claim',effect:'Receipt'};
 let bundle, rows, base, selected, mode='timeline', cursor=0, timer;
 function stop(){clearInterval(timer);timer=null;if($('play')) $('play').textContent='Play'}
-function choose(o) {
+function choose(o,i=o.events.length-1) {
   stop(); selected=o;
-  cursor=o.events.length-1;
+  cursor=i;
   drawList(); render();
 }
 function init(data) {
+  contextFor(data);
   bundle=data;rows=index(data.current);base=data.baseline?index(data.baseline):[];
   $('search').value=''; $('filter').checked=false;mode='timeline';
   $('compare').disabled=!base.length;
@@ -196,32 +205,147 @@ function timeline(p,o){
   back.onclick=()=>{stop();step(cursor-1)};next.onclick=()=>{stop();step(cursor+1)};
   step(cursor);
 }
+// Paginate potentially large collections; reveal rather than replace the context.
+function reveal(p,items,draw,buttonLabel='Show more'){
+  const list=box(p),more=add(p,'button',buttonLabel),status=add(p,'small','');
+  let offset=0;
+  function next(){
+    for(const item of items.slice(offset,offset+50)) drawn(item);
+    offset=Math.min(items.length,offset+50);
+    status.textContent=' '+offset+' of '+items.length;
+    more.hidden=offset===items.length;
+  }
+  function drawn(item){draw(list,item)}
+  more.onclick=next;next();
+}
+function jump(seq){
+  const event=bundle.current.events.find(e=>e.seq===seq);
+  if(!event)return false;
+  const row=rows.find(o=>key(o.id)===key(event));
+  if(!row)return false;
+  const i=row.events.findIndex(e=>e.seq===seq);
+  if(i<0)return false;
+  mode='timeline';choose(row,i);return true;
+}
+function globalTimeline(p){
+  add(p,'h2','Global collector timeline');
+  add(p,'p','All outputs in collector order. Select an event to open its exact local replay position.','sub');
+  const controls=box(p,'row');
+  function select(label,items){
+    const e=add(controls,'select','');e.setAttribute('aria-label',label);
+    const all=add(e,'option','All '+label);all.value='';
+    // Use indexed values to distinguish identifiers from the all-runs sentinel.
+    items.forEach((x,i)=>{const v=add(e,'option',x);v.value=String(i+1)});
+    return {element:e,get:()=>items[Number(e.value)-1]};
+  }
+  const runs=select('runs',[...new Set(bundle.current.events.map(e=>e.run_id))]);
+  const kinds=select('event kinds',Object.keys(names));
+  const list=box(p);
+  function redraw(){
+    list.replaceChildren();
+    const events=bundle.current.events.filter(e=>(!runs.get()||e.run_id===runs.get())&&(!kinds.get()||e.kind===kinds.get()));
+    add(list,'p',events.length+' matching events','sub');
+    reveal(list,events,(parent,e)=>{
+      const b=add(parent,'button',describe(e),'event '+e.kind);
+      b.style.marginLeft='12px';b.style.width='calc(100% - 12px)';
+      add(b,'small',e.run_id+' / '+e.operation_id+' / '+e.output_id);
+      b.onclick=()=>jump(e.seq);
+    });
+  }
+  runs.element.onchange=redraw;kinds.element.onchange=redraw;redraw();
+}
+function triageView(p){
+  add(p,'h2','Guided triage');
+  add(p,'p','End-of-bundle findings and recorded evidence. Suggested checks are not established causes.','sub');
+  const f=bundle.current.triage;
+  if(!f){add(p,'p','Triage data unavailable for this report.');return}
+  const controls=box(p,'row'),severity=add(controls,'select','');
+  severity.setAttribute('aria-label','Severity');
+  for(const v of ['all','high','medium']){const option=add(severity,'option',v);option.value=v}
+  const list=box(p);
+  function redraw(){
+    list.replaceChildren();
+    const findings=f.findings.filter(x=>severity.value==='all'||x.severity===severity.value);
+    add(list,'p',findings.length+' finding(s)');
+    reveal(list,findings,(parent,x)=>{
+      const card=box(parent,'card');
+      badge(card,x.severity.toUpperCase()+' · '+x.code,'warn');
+      heading(card,{id:x.identity});add(card,'p',x.summary);add(card,'p','Next check: '+x.next_check);
+      const links=box(card,'row'),seen=new Set();
+      function link(seq,label){
+        if(!bundle.current.events.some(e=>e.seq===seq)||seen.has(seq))return;
+        seen.add(seq);add(links,'button',label).onclick=()=>jump(seq);
+      }
+      if(x.claim_seq!=null)link(x.claim_seq,'Claim #'+x.claim_seq);
+      for(const e of x.evidence)link(e.seq,e.source+' line '+e.line+' · #'+e.seq);
+      if(x.evidence_omitted)add(card,'small',x.evidence_omitted+' additional references omitted');
+    });
+  }
+  severity.onchange=redraw;redraw();
+}
+// Canonicalize effect identities per output by occurrence topology, not raw names.
+// Include redelivery vs first occurrence independently of the opaque identifier.
+function signatures(es){
+  const ids=new Set();
+  return es.map(e=>{
+    let effect=null;
+    if(e.kind==='effect'){
+      effect=ids.has(e.effect_id)?'redelivered':'first';
+      ids.add(e.effect_id);
+    }
+    return JSON.stringify([e.kind,e.outcome,e.digest,effect]);
+  });
+}
+function align(a,b){
+  const x=signatures(a),y=signatures(b),n=x.length,m=y.length;
+  // Full LCS below 2 million cells; for larger inputs do not mislabel
+  // positional differences as a computed edit script.
+  if((n+1)*(m+1)>2000000)return null;
+  const width=m+1,dp=new Uint16Array((n+1)*width);
+  for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)
+    dp[i*width+j]=x[i]===y[j]?1+dp[(i+1)*width+j+1]:Math.max(dp[(i+1)*width+j],dp[i*width+j+1]);
+  let i=0,j=0;const result=[];
+  while(i<n||j<m){
+    if(i<n&&j<m&&x[i]===y[j])result.push({kind:'Matched',a:a[i++],b:b[j++]});
+    else if(i<n&&(j===m||dp[(i+1)*width+j]>=dp[i*width+j+1]))result.push({kind:'Removed',a:a[i++]});
+    else result.push({kind:'Added',b:b[j++]});
+  }
+  return result;
+}
 function compare(p,o){
   const matches=base.filter(b=>pair(b.id)===pair(o.id));
-  add(p,'p','Aligned by operation + output, then event position. Run, attempt and effect IDs are not compared across runs.','sub');
+  add(p,'p','Matched by exact operation + output. Aligns event kind, outcome, digest and first/repeated effect delivery using longest common subsequence. Opaque IDs and sequence values are not matched across runs.','sub');
   if(!matches.length){add(p,'p','Current only · no corresponding baseline output.')}
-  if(matches.length>1)add(p,'p','Ambiguous baseline: multiple runs contain this output. Compare one baseline run at a time.');
-  if(matches.length===1){
+  const ambiguous=matches.length>1||rows.filter(r=>pair(r.id)===pair(o.id)).length>1;
+  if(ambiguous)add(p,'p','Ambiguous matches across runs. Compare one run per lane.');
+  if(matches.length===1&&!ambiguous){
     const b=matches[0];
     const heads=box(p,'cols');
     for(const [label,obj] of [['Baseline',b],['Current',o]]){
       const head=box(heads,'card'); add(head,'div',label,'eyebrow');
       heading(head,obj);badge(head,verdict(obj),flagged(obj)?'warn':'');
     }
-    const sig=x=>x&&JSON.stringify([x.kind,x.outcome,x.digest]);
-    const size=Math.max(b.events.length,o.events.length);
-    let first=-1;
-    for(let i=0;i<size;i++)if(sig(b.events[i])!==sig(o.events[i])){first=i;break}
-    add(p,'p',first<0?'Same event kinds, outcomes and payloads. Check the verdicts separately.':'First difference at step '+(first+1)+' (kind, outcome or payload).');
-    for(let i=0;i<size;i++){
-      const row=box(p,'cols');
-      for(const ev of [b.events[i],o.events[i]]){
-        const cell=box(row,'card');
-        if(i===first)badge(cell,'Step '+(i+1),'warn');
-        add(cell,'div',ev?describe(ev):'—');
-        if(ev){const d=add(cell,'details','');add(d,'summary','Event JSON');raw(d,ev)}
-      }
+    const aligned=align(b.events,o.events);
+    if(verdict(b)!==verdict(o))add(p,'p','Verdict changed: '+verdict(b)+' → '+verdict(o));
+    if(!aligned){add(p,'p','Alignment exceeds the 2 million cell budget. Use Replay and Audit evidence to inspect both runs without guessing alignment.');return}
+    const first=aligned.findIndex(e=>e.kind!=='Matched');
+    const inserted=aligned.filter(e=>e.kind==='Added').length,removed=aligned.filter(e=>e.kind==='Removed').length;
+    add(p,'p',first<0?'Same event signatures. Check the verdicts separately.':'First difference at aligned row '+(first+1)+' · '+inserted+' added · '+removed+' removed.');
+    const label=add(p,'label',''),change=add(label,'input','');change.type='checkbox';label.append(' Differences only');
+    const details=box(p);
+    function redraw(){
+      details.replaceChildren();
+      reveal(details,aligned.map((e,i)=>({...e,i})).filter(e=>!change.checked||e.kind!=='Matched'),(parent,e)=>{
+        const row=box(parent,'cols');
+        for(const ev of [e.a,e.b]){
+          const cell=box(row,'card');
+          badge(cell,e.kind+' · row '+(e.i+1),e.kind==='Matched'?'neutral':'warn');
+          add(cell,'div',ev?describe(ev):'—');
+          if(ev){const d=add(cell,'details','');add(d,'summary','Event JSON');raw(d,ev)}
+        }
+      });
     }
+    change.onchange=redraw;redraw();
   }
   const now=new Set(rows.map(x=>pair(x.id)));
   const absent=base.filter(x=>!now.has(pair(x.id)));
@@ -229,7 +353,9 @@ function compare(p,o){
 }
 function render(){
   const p=$('view'),o=selected;p.replaceChildren();
-  for(const id of ['timeline','compare','evidence'])$(id).classList.toggle('active',id===mode);
+  for(const id of ['timeline','global','triage','compare','evidence'])$(id).classList.toggle('active',id===mode);
+  if(mode==='global'){globalTimeline(p);return}
+  if(mode==='triage'){triageView(p);return}
   heading(p,o);
   if(mode==='timeline')timeline(p,o);
   if(mode==='compare')compare(p,o);
@@ -247,7 +373,7 @@ function render(){
     add(p,'h2','Input SHA-256');raw(p,bundle.current.report.input_sha256);
   }
 }
-for(const id of ['timeline','compare','evidence'])$(id).onclick=()=>{stop();mode=id;render()};
+for(const id of ['timeline','global','triage','compare','evidence'])$(id).onclick=()=>{stop();mode=id;render()};
 $('search').oninput=drawList;$('filter').onchange=drawList;
 $('save').onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify({current:bundle.current.report,baseline:bundle.baseline?.report||null},null,2)],{type:'application/json'}));
@@ -280,5 +406,75 @@ if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search
     finally{submit.disabled=false}
   };
 }
+function contextFor(data){
+  const area=$('context');
+  area.replaceChildren();
+  const t=data.current.telemetry, g=data.gate;
+  $('brief').disabled=!data.current.incident_markdown;
+  if(g){
+    const section=add(area,'details','', 'panel');
+    const summary=add(section,'summary','Regression gate · ');
+    badge(summary,g.unavailable?'Not comparable':g.blocked?'Blocked':'Passed',g.unavailable?'neutral':g.blocked?'warn':'');
+    add(section,'p','Compares recorded evidence, not local artifact bytes. A pass can include pre-existing findings.','sub');
+    if(g.unavailable)add(section,'p',g.unavailable);
+    else {
+      const entries=Object.entries(g).filter(([,v])=>Array.isArray(v));
+      for(const [name,items] of entries){
+        if(!items.length)continue;
+        const group=add(section,'details','');
+        add(group,'summary',(name==='resolved'?'reduced or resolved':name.replaceAll('_',' '))+' · '+items.length);
+        for(const item of items.slice(0,40)){
+          const entry=box(group,'card');
+          add(entry,'strong',item.operation_id+' / '+item.output_id);
+          add(entry,'div',item.code+' · '+(item.scope||'coverage')+' · '+(item.baseline_count??item.baseline_claims)+' → '+(item.current_count??item.current_claims));
+          const ref=item.current_findings?.[0];
+          const seq=ref?.claim_seq??ref?.evidence?.[0]?.seq;
+          if(seq!=null)add(entry,'button','Replay #'+seq).onclick=()=>jump(seq);
+        }
+        if(items.length>40)add(group,'p','Showing first 40. See the complete report below.');
+      }
+      const more=add(section,'details','');add(more,'summary','Complete gate report');raw(more,g);
+    }
+  }
+  if(t){
+    const section=add(area,'details','','panel');
+    const summary=add(section,'summary','OpenTelemetry · ');
+    badge(summary,t.summary.matched+' / '+t.summary.total+' spans linked','neutral');
+    add(section,'p','Context only. Span status and duration do not confirm a write. Explicit IDs link spans to the current bundle.','sub');
+    const controls=box(section,'row');
+    const select=add(controls,'select','');
+    select.setAttribute('aria-label','Filter spans');
+    for(const group of ['all','error','matched','unmatched','ambiguous','unmapped']){
+      add(select,'option',group).value=group;
+    }
+    const prev=add(controls,'button','Previous'),page=add(controls,'small',''),next=add(controls,'button','Next');
+    const cards=box(section);let offset=0;
+    function refresh(){
+      const spans=t.spans.filter(s=>select.value==='all'||s.match===select.value||(select.value==='error'&&s.status==='error'));
+      cards.replaceChildren();prev.disabled=offset===0;next.disabled=offset+8>=spans.length;
+      page.textContent=spans.length? (offset+1)+'–'+Math.min(offset+8,spans.length)+' / '+spans.length:'No spans';
+      for(const s of spans.slice(offset,offset+8)){
+        const card=add(cards,'details','','card');
+        const line=add(card,'summary',(s.service||'Unknown service')+' · '+s.status+' · '+(s.duration_ns==null?'duration unavailable':s.duration_ns+' ns')+' · ');
+        badge(line,s.matched_seq!=null?'Tool #'+s.matched_seq:s.match,s.status==='error'?'warn':'neutral');
+        if(s.matched_seq!=null)add(card,'button','Go to tool #'+s.matched_seq).onclick=()=>jump(s.matched_seq);
+        raw(card,s);
+      }
+    }
+    select.onchange=()=>{offset=0;refresh()};
+    prev.onclick=()=>{offset-=8;refresh()};next.onclick=()=>{offset+=8;refresh()};refresh();
+  }
+}
+$('brief').onclick=()=>{
+  stop();
+  $('preview').textContent=bundle.current.incident_markdown;
+  $('shareDialog').showModal();
+};
+$('dismiss').onclick=()=>$('shareDialog').close();
+$('downloadBrief').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([$('preview').textContent],{type:'text/markdown;charset=utf-8'}));
+  const link=document.createElement('a');link.href=url;link.download='incident.md';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
 init(JSON.parse($('data').textContent));
 </script></html>

@@ -60,7 +60,8 @@ def demo_bundle() -> dict:
         return build_bundle(_load(demo.joinpath(prefix + "agent.jsonl")),
                             _load(demo.joinpath(prefix + "receipts.jsonl")))
 
-    return {"current": lane(""), "baseline": lane("baseline-")}
+    return enrich({"current": lane(""), "baseline": lane("baseline-")},
+                  _load(demo.joinpath("traces.json")))
 
 
 def _bundle(agent, receipts, manifest=None, root=None):
@@ -79,6 +80,30 @@ def _bundle(agent, receipts, manifest=None, root=None):
                                  "receipt": sha256(r).hexdigest()}:
         raise InputError("export changed during artifact audit")
     return {"events": events, "report": report}
+
+
+def enrich(pair, traces=None):
+    """Attach presentation-only context; never augment audit events with spans."""
+    from .gate import compare_reports
+    from .otel import telemetry
+    from .share import markdown
+    from .triage import triage
+
+    current = pair["current"]
+    baseline = pair.get("baseline")
+    for lane in (current, baseline):
+        if lane is not None:
+            lane["triage"] = triage(lane["report"])
+    current["incident_markdown"] = markdown(current["report"])
+    if traces is not None:
+        current["telemetry"] = telemetry(traces, current["events"])
+    if baseline is not None:
+        try:
+            pair["gate"] = compare_reports(current["report"], baseline["report"])
+        except InputError as exc:
+            # Multi-run audits remain viewable; no implied green verdict.
+            pair["gate"] = {"blocked": None, "unavailable": str(exc)}
+    return pair
 
 
 def render(bundle: dict) -> str:
@@ -111,6 +136,7 @@ def _publish(output, html):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--otel", type=Path, help="current OTLP JSON trace export (context only)")
     parser.add_argument("--demo", action="store_true", help="compare bundled example runs")
     parser.add_argument("--agent", type=Path, help="current agent JSONL")
     parser.add_argument("--receipts", type=Path, help="current receipt JSONL")
@@ -124,7 +150,7 @@ def main(argv=None):
         if args.output.suffix.lower() not in {".html", ".htm"}:
             raise InputError("--output must end in .html or .htm")
         if args.demo:
-            if any((args.agent, args.receipts, args.baseline_agent, args.baseline_receipts,
+            if any((args.otel, args.agent, args.receipts, args.baseline_agent, args.baseline_receipts,
                     args.artifact_manifest, args.artifact_root)):
                 raise InputError("--demo cannot be combined with external inputs")
             pair = demo_bundle()
@@ -141,7 +167,8 @@ def main(argv=None):
             baseline = None
             if args.baseline_agent is not None:
                 baseline = _bundle(args.baseline_agent, args.baseline_receipts)
-            pair = {"current": current, "baseline": baseline}
+            pair = enrich({"current": current, "baseline": baseline},
+                          _load(args.otel) if args.otel else None)
         _publish(args.output, render(pair))
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"receiptboundary-replay: {exc}", file=sys.stderr)

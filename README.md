@@ -12,7 +12,7 @@ a claim's collector-sequence boundary and what appeared by the end of the bundle
 It is not an agent runtime, retry manager, source of truth, or signature verifier.
 No network, models, instruments, or runtime dependencies.
 
-## Replay Studio · 0.3
+## Replay Studio · 0.4
 
 **The export timed out. Did it write twice?** Compare the agent's story with what the store actually recorded. No model key, database or external service. Python 3.10+ from a checkout:
 
@@ -44,7 +44,26 @@ receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.j
 
 Open either generated HTML directly; no server is needed for playback. Both replay commands intentionally exit **1**. Use new names each time. The agent, payloads and lost response are simulated. The writes and blocked directory error are real. A separate read path in the same process inspects the files; it is not an independent trust boundary. Inspect `capture/incident/results.csv/` for both copies.
 
-- The timeline is scoped to the selected output. The final verdict remains visible while scrubbing. Compare matches exact operation and output IDs across runs, then compares kind, outcome and digest by position, not time or ID. An insertion can shift later rows. Ambiguous baseline matches aren't guessed.
+### From instrumentation to CI
+
+Run after the reproduction above. The first command is a separate [SDK example](examples/capture_export.py); the others use the incident in `capture/`. The trace import returns 0; replay, gate and share intentionally return 1 for this incident. Use fresh output names.
+
+```bash
+python examples/capture_export.py sdk-run
+receiptboundary-otel --input examples/traces.json --agent capture/agent.jsonl --receipts capture/receipts.jsonl
+receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.jsonl --otel examples/traces.json --output traced.html
+receiptboundary-gate --agent capture/agent.jsonl --receipts capture/receipts.jsonl \
+  --baseline-agent capture/baseline-agent.jsonl --baseline-receipts capture/baseline-receipts.jsonl --format json
+receiptboundary-share --agent capture/agent.jsonl --receipts capture/receipts.jsonl --output incident.md
+```
+
+1. **Capture**: `receiptboundary.capture.Capture(run_id)` assigns a shared sequence to agent and observer records. Snapshot both streams with `snapshot()` or export to a fresh directory. Single process, in memory, thread-safe; not a durable journal. Observe the destination separately. A tool response is never a receipt.
+2. **All events → Triage**: filter across outputs, then jump to a linked claim or receipt. One fault may affect both intent and claim: the demo has five findings across three outputs. Checks suggest investigation steps, not causes. Each finding retains up to 32 references.
+3. **OpenTelemetry**: add an optional current [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/) trace in Import logs or pass `--otel`. Accepts resourceSpans exports (one object or JSONL, hex IDs, numeric status, up to 4,096 spans / 16 MiB). Use string attributes `receiptboundary.run_id`, `receiptboundary.operation_id`, `receiptboundary.output_id`, `receiptboundary.attempt_id`. Only an exact unique match links to a tool. Trace timing does not set collector order or change the verdict. Service names and trace IDs can be sensitive. Demo spans are synthetic.
+4. **Regression gate**: compare one run per side from v1 evidence. Exit 1 on increased finding counts by output, code and phase, removed outputs or fewer claims; 0 means no detected regression, not a clean audit. A fix elsewhere cannot offset a new fault. Exit 2 for invalid inputs. Multi-run and artifact comparisons are not scored by this gate. Use stable operation and output IDs. The resolved group includes both reduced and eliminated counts.
+5. **Share incident**: preview the current Markdown summary before saving. It omits input identifiers, digests, paths and raw events; counts and patterns can still identify an incident. Full JSON and HTML are sensitive. No automatic publishing.
+
+- Compare runs matches operation and output, then aligns event signatures with a longest common subsequence (2 million cell cap). Repeated signatures can admit several alignments. Check the raw events for exact IDs.
 - Replay exit codes reflect the current run: **0** clean, **1** findings, **2** invalid input or generation error. Baseline options are paired and optional. For current bytes add the existing artifact flags below. HTML includes both event streams: keep it private. Write to a new file outside the artifact root on a filesystem with hard links.
 - Limits per lane: 4,096 events, 16 MiB per export, safe integer sequences up to 2^53−1. Highly repetitive claim/receipt expansions may be rejected. Studio caps JSON requests at 8 MiB and reports at 32 MiB; standalone embedded JSON at 64 MiB. For large traces export a coherent operation with its full evidence, not an arbitrary slice.
 
