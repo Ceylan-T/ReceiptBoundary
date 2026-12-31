@@ -51,7 +51,7 @@ label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;
 <div id="list"></div>
 </aside>
 <section class="panel">
-<nav><button id="timeline">Replay</button><button id="global">All events</button><button id="triage">Triage</button><button id="compare">Compare runs</button><button id="evidence">Audit evidence</button></nav>
+<nav><button id="timeline">Replay</button><button id="global">All events</button><button id="triage">Triage</button><button id="compare">Compare runs</button><button id="evidence">Audit evidence</button><button id="notes">Bookmarks</button></nav>
 <hr style="border:0;border-top:1px solid #e1e6ef;margin:16px 0">
 <div id="view"></div>
 </section></div>
@@ -67,13 +67,20 @@ label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;
 <h2>Open local JSONL files</h2>
 <p>Drop a file into each field or choose it. The local Python process checks the bundle in memory. No remote upload.</p>
 <form id="load">
+<label>Input format
+<select id="sourceMode"><option value="exports">Separate exports</option><option value="case">Portable case (.rbcase.json)</option></select></label>
+<fieldset id="caseInput" hidden disabled style="border:0;padding:0">
+<label>Private evidence · contains original data<input required type="file" name="case"></label>
+<p>Local re-audit checks the recorded hashes. This does not authenticate the sender.</p>
+</fieldset>
+<fieldset id="rawInput" style="border:0;margin:0;padding:0;min-width:0">
 <label>Current · agent<input required type="file" name="agent"></label>
 <label>Current · receipts (can be empty)<input required type="file" name="receipts"></label>
 <label>Current · optional OTLP traces (JSON / JSONL)<input type="file" name="otel"></label>
 <details><summary>Compare with a baseline</summary>
 <label>Baseline · agent<input type="file" name="baseline_agent"></label>
 <label>Baseline · receipts<input type="file" name="baseline_receipts"></label></details>
-<p role="alert" id="error"></p>
+</fieldset><p role="alert" id="error"></p>
 <button type="button" id="cancel">Cancel</button> <button class="primary">Audit and open</button></form></dialog>
 <script id="data" type="application/json">__BUNDLE__</script>
 <script>
@@ -125,6 +132,107 @@ function verdict(o) {
 const flagged = o => verdict(o)!=='Supported';
 const names = {intent:'Intent',tool_outcome:'Tool',claim:'Claim',effect:'Receipt'};
 let bundle, rows, base, selected, mode='timeline', cursor=0, timer;
+let notes=new Map(), notesDirty=false;
+const noteLimit=2048, noteLength=1024, notesBytes=2*1024*1024;
+function allowReplaceNotes(){
+  return !notesDirty||window.confirm('Discard unsaved investigation bookmarks?');
+}
+window.addEventListener('beforeunload',event=>{
+  if(notesDirty){event.preventDefault();event.returnValue=''}
+});
+function noteHashes(data){
+  const hashes=lane=>({agent:lane.report.input_sha256.agent,receipt:lane.report.input_sha256.receipt});
+  return {current:hashes(data.current),baseline:data.baseline?hashes(data.baseline):null};
+}
+function noteData(){
+  return {version:1,kind:'receiptboundary-investigation-bookmarks',
+    inputs:noteHashes(bundle),bookmarks:[...notes.entries()].sort((a,b)=>a[0]-b[0]).map(([seq,note])=>{
+      const e=bundle.current.events.find(x=>x.seq===seq);
+      return {seq,run_id:e.run_id,operation_id:e.operation_id,output_id:e.output_id,note};
+    })};
+}
+function validateNotes(data){
+  const exact=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===fields.slice().sort().join('|');
+  const validHash=(v,expected)=>exact(v,['agent','receipt'])&&v.agent===expected.agent&&v.receipt===expected.receipt;
+  const expected=noteHashes(bundle);
+  if(!exact(data,['version','kind','inputs','bookmarks'])||data.version!==1||
+     data.kind!=='receiptboundary-investigation-bookmarks'||!Array.isArray(data.bookmarks)||
+     data.bookmarks.length>noteLimit)throw Error('Invalid investigation file');
+  if(!exact(data.inputs,['current','baseline'])||!validHash(data.inputs.current,expected.current)||
+     (expected.baseline?!validHash(data.inputs.baseline,expected.baseline):data.inputs.baseline!==null))
+    throw Error('Investigation belongs to another input bundle');
+  const map=new Map();
+  for(const item of data.bookmarks){
+    if(!exact(item,['seq','run_id','operation_id','output_id','note'])||!Number.isSafeInteger(item.seq)||
+       typeof item.note!=='string'||item.note.length>noteLength||map.has(item.seq))
+      throw Error('Invalid or duplicate bookmark');
+    const ev=bundle.current.events.find(e=>e.seq===item.seq);
+    if(!ev||key(ev)!==key(item))throw Error('Bookmark does not reference an event in this bundle');
+    map.set(item.seq,item.note);
+  }
+  return map;
+}
+function updateBookmarkLabel(){
+  $('notes').textContent='Bookmarks ('+notes.size+')'+(notesDirty?' *':'');
+}
+function toggleNote(seq){
+  if(notes.has(seq)){notes.delete(seq)}
+  else {
+    if(notes.size>=noteLimit){window.alert('Bookmark limit reached');return}
+    notes.set(seq,'');
+  }
+  notesDirty=true;updateBookmarkLabel();
+}
+function notesView(p){
+  add(p,'h2','Investigation bookmarks');
+  add(p,'p','Private, in-memory notes for the current event stream. They do not change the audit. Export to keep your work. Imported files must match both lanes of this report.','sub');
+  const controls=box(p,'row');
+  const save=add(controls,'button','Download investigation JSON','primary');
+  save.onclick=()=>{
+    const body=JSON.stringify(noteData());
+    const blob=new Blob([body],{type:'application/json'});
+    if(blob.size>notesBytes){status.textContent='Too large to export. Reduce notes before exporting.';return}
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download='receipt-investigation.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+    notesDirty=false;updateBookmarkLabel();status.textContent='Download started. Keep this private: it contains hashes, identifiers and note text.';
+  };
+  const l=add(controls,'label','Import investigation JSON');
+  const file=add(l,'input','');file.type='file';file.accept='.json,application/json';
+  file.setAttribute('aria-label','Import investigation JSON');
+  const status=add(p,'p','');status.setAttribute('role','status');
+  file.onchange=async()=>{
+    const selectedFile=file.files[0];if(!selectedFile)return;
+    const startingBundle=bundle;
+    try{
+      if(selectedFile.size>notesBytes)throw Error('Investigation exceeds 2 MiB');
+      const map=validateNotes(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await selectedFile.arrayBuffer())));
+      if(startingBundle!==bundle)throw Error('Input bundle changed while reading');
+      if(!allowReplaceNotes()){status.textContent='Import cancelled';return}
+      notes=map;notesDirty=false;updateBookmarkLabel();render();
+      const result=$('view').querySelector('[role="status"]');
+      if(result)result.textContent='Investigation imported';
+    }catch(e){status.textContent=e.message}
+    finally{file.value=''}
+  };
+  if(!notes.size){add(p,'p','No bookmarks yet. Use the Bookmark button on any event in Replay.');return}
+  const ordered=[...notes.keys()].sort((a,b)=>a-b);
+  reveal(p,ordered,(parent,seq)=>{
+    const e=bundle.current.events.find(x=>x.seq===seq);
+    const card=box(parent,'card');
+    add(card,'button','Jump to #'+seq).onclick=()=>jump(seq);
+    add(card,'p',describe(e)+' · '+e.run_id+' / '+e.operation_id+' / '+e.output_id);
+    const label=add(card,'label','Note (saved in memory as you type)');
+    const input=add(label,'textarea','');
+    input.setAttribute('aria-label','Note for event #'+seq);input.maxLength=noteLength;input.rows=3;
+    input.style.width='100%';input.value=notes.get(seq);
+    input.oninput=()=>{
+      notes.set(seq,input.value.slice(0,noteLength));notesDirty=true;updateBookmarkLabel();
+    };
+    add(card,'button','Remove bookmark').onclick=()=>{toggleNote(seq);render()};
+  });
+}
+
 function stop(){clearInterval(timer);timer=null;if($('play')) $('play').textContent='Play'}
 function choose(o,i=o.events.length-1) {
   stop(); selected=o;
@@ -132,6 +240,8 @@ function choose(o,i=o.events.length-1) {
   drawList(); render();
 }
 function init(data) {
+  if(!allowReplaceNotes())return false;
+  notes.clear();notesDirty=false;updateBookmarkLabel();
   contextFor(data);
   bundle=data;rows=index(data.current);base=data.baseline?index(data.baseline):[];
   $('search').value=''; $('filter').checked=false;mode='timeline';
@@ -141,6 +251,7 @@ function init(data) {
   const m=$('metrics'); m.replaceChildren();
   for(const t of [data.current.events.length+' events', new Set(rows.map(o=>o.id.run_id)).size+' run(s)',data.current.report.unmatched_receipts.length+' unmatched receipts',base.length?'Baseline loaded':'No baseline',data.current.report.artifact_verification?'Bytes checked':'No byte check']) badge(m,t,'neutral');
   choose(issues.find(o=>o.output?.by_end.multiple_effect_ids)||issues[0]||rows[0]);
+  return true;
 }
 function drawList(){
   const list=$('list'); list.replaceChildren();
@@ -180,6 +291,7 @@ function timeline(p,o){
   const slider=add(controls,'input','');slider.type='range';slider.min=0;slider.max=es.length-1;slider.setAttribute('aria-label','Event position');
   const next=add(controls,'button','→');next.setAttribute('aria-label','Next event');
   const pos=add(controls,'small','');
+  add(p,'p','Keyboard: ← / → step through events; Esc pauses playback.','sub');
   const track=box(p,'track'),detail=box(p);
   function step(i){
     cursor=i;slider.value=i;pos.textContent=(i+1)+' / '+es.length;
@@ -193,6 +305,9 @@ function timeline(p,o){
     add(detail,'div','Through #'+e.seq+' · '+visible.length+' receipt(s) visible','eyebrow');
     const claim=o.output?.claims.find(c=>c.evidence.seq===e.seq);
     if(claim)claimInfo(box(detail,'cols'),claim);
+    const bookmark=add(detail,'button',notes.has(e.seq)?'Remove bookmark':'Bookmark event');
+    bookmark.onclick=()=>{stop();toggleNote(e.seq);bookmark.textContent=notes.has(e.seq)?'Remove bookmark':'Bookmark event'};
+    if(notes.has(e.seq)&&notes.get(e.seq))add(detail,'p',notes.get(e.seq));
     raw(detail,e);
     if(i===es.length-1)stop();
   }
@@ -353,9 +468,10 @@ function compare(p,o){
 }
 function render(){
   const p=$('view'),o=selected;p.replaceChildren();
-  for(const id of ['timeline','global','triage','compare','evidence'])$(id).classList.toggle('active',id===mode);
+  for(const id of ['timeline','global','triage','compare','evidence','notes'])$(id).classList.toggle('active',id===mode);
   if(mode==='global'){globalTimeline(p);return}
   if(mode==='triage'){triageView(p);return}
+  if(mode==='notes'){notesView(p);return}
   heading(p,o);
   if(mode==='timeline')timeline(p,o);
   if(mode==='compare')compare(p,o);
@@ -373,7 +489,17 @@ function render(){
     add(p,'h2','Input SHA-256');raw(p,bundle.current.report.input_sha256);
   }
 }
-for(const id of ['timeline','global','triage','compare','evidence'])$(id).onclick=()=>{stop();mode=id;render()};
+for(const id of ['timeline','global','triage','compare','evidence','notes'])$(id).onclick=()=>{stop();mode=id;render()};
+document.addEventListener('keydown',event=>{
+  if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||document.querySelector('dialog[open]'))return;
+  if(event.key==='Escape'){stop();return}
+  if(mode!=='timeline'||event.target?.closest?.('input,select,textarea,button,a,[contenteditable]'))return;
+  const label=event.key==='ArrowLeft'?'Previous event':event.key==='ArrowRight'?'Next event':null;
+  if(label){
+    const b=document.querySelector('button[aria-label="'+label+'"]');
+    if(b&&!b.disabled){event.preventDefault();b.click()}
+  }
+});
 $('search').oninput=drawList;$('filter').onchange=drawList;
 $('save').onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify({current:bundle.current.report,baseline:bundle.baseline?.report||null},null,2)],{type:'application/json'}));
@@ -381,6 +507,14 @@ $('save').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(url),3000);
 };
 if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search.includes('token=')){
+  function inputMode(){
+    const useCase=$('sourceMode').value==='case';
+    $('caseInput').disabled=$('caseInput').hidden=!useCase;
+    $('rawInput').disabled=$('rawInput').hidden=useCase;
+    $('error').textContent='';
+  }
+  $('sourceMode').onchange=inputMode;
+  $('load').addEventListener('reset',()=>queueMicrotask(inputMode));
   $('open').hidden=false;
   $('open').onclick=()=>{stop();$('error').textContent='';$('importer').showModal()};
   $('cancel').onclick=()=>$('importer').close();
@@ -392,6 +526,7 @@ if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search
       const payload={};
       let total=0;
       for(const field of $('load').querySelectorAll('input')){
+        if(field.matches(':disabled'))continue;
         const file=field.files[0];if(!file)continue;
         total+=file.size;if(total>8388608)throw Error('Import too large. Use the replay CLI.');
         payload[field.name]=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
@@ -401,11 +536,57 @@ if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search
       const response=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},body});
       const result=await response.json();
       if(!response.ok||result.error)throw Error(result.error||'Invalid bundle');
-      init(result);$('importer').close();$('load').reset();
+      if(init(result)){$('importer').close();$('load').reset()}
+      else $('error').textContent='Import cancelled; bookmarks retained.';
     }catch(err){$('error').textContent=err.message}
     finally{submit.disabled=false}
   };
 }
+function traceForest(section,t){
+  const tree=t.tree;
+  if(!tree||!tree.nodes.length)return;
+  const details=add(section,'details','','card');
+  add(details,'summary','Call tree · '+tree.traces.length+' trace(s)');
+  add(details,'p','Observed spans only. Bars scale per trace (2 px minimum). Child coverage merges overlapping direct children. Uncovered time is not CPU time. Missing spans and unsynchronized clocks can distort the view.','sub');
+  const spans=new Map(t.spans.map(s=>[s.trace_id+':'+s.span_id,s]));
+  const extents=new Map();
+  for(const s of t.spans){
+    const start=BigInt(s.start_ns),end=BigInt(s.end_ns);
+    const bounds=extents.get(s.trace_id)||[start,end];
+    if(start<bounds[0])bounds[0]=start;
+    if(end>bounds[1])bounds[1]=end;
+    extents.set(s.trace_id,bounds);
+  }
+  const fmt=ns=>ns==null?'unknown':BigInt(ns).toLocaleString('en-US')+' ns';
+  reveal(details,tree.nodes,(parent,node)=>{
+    const s=spans.get(node.trace_id+':'+node.span_id);
+    const card=box(parent);
+    card.style.marginBottom='5px';
+    card.style.borderLeft='2px solid #91bdb3';
+    card.style.padding='6px 0 6px 10px';
+    if(node.depth===0)add(card,'small','Trace '+node.trace_id);
+    const name=box(card,'row');
+    name.style.marginLeft=Math.min(node.depth,6)*12+'px';
+    if(node.depth) add(name,'span','↳','sub');
+    add(name,'strong',(s.service||'Service')+' · '+node.span_id);
+    badge(name,s.status,s.status==='error'?'warn':'neutral');
+    if(s.matched_seq!=null)add(name,'button','Inspect #'+s.matched_seq).onclick=()=>jump(s.matched_seq);
+    const [start,end]=extents.get(s.trace_id);
+    if(end>start && BigInt(s.duration_ns)>=0n){
+      const track=box(card);
+      track.style.cssText='background:#dce5ef;height:7px;margin:6px 0;border-radius:3px;overflow:hidden';
+      const bar=box(track);
+      const percent=n=>String(Number(n*1000000n/(end-start))/10000)+'%';
+      bar.style.height='100%';bar.style.minWidth='2px';
+      bar.style.background=s.status==='error'?'#bd4b2a':'#13786c';
+      bar.style.marginLeft=percent(BigInt(s.start_ns)-start);
+      bar.style.width=percent(BigInt(s.duration_ns));
+    }
+    add(card,'div','Duration '+fmt(s.duration_ns)+' · Child coverage '+fmt(node.coverage_ns)+' · Uncovered '+fmt(node.uncovered_ns),'sub');
+    if(node.flags?.length)badge(card,node.flags.join(' · '),'warn');
+  });
+}
+
 function contextFor(data){
   const area=$('context');
   area.replaceChildren();
@@ -441,6 +622,7 @@ function contextFor(data){
     const summary=add(section,'summary','OpenTelemetry · ');
     badge(summary,t.summary.matched+' / '+t.summary.total+' spans linked','neutral');
     add(section,'p','Context only. Span status and duration do not confirm a write. Explicit IDs link spans to the current bundle.','sub');
+    traceForest(section,t);
     const controls=box(section,'row');
     const select=add(controls,'select','');
     select.setAttribute('aria-label','Filter spans');

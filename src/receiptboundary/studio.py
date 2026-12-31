@@ -21,6 +21,11 @@ POLICY = (
 def _process(body):
     """Only accept the content of exports. Never resolve paths supplied by a client."""
     obj = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
+    if isinstance(obj, dict) and set(obj) == {"case"}:
+        from .case import load
+        if not isinstance(obj["case"], str):
+            raise InputError("Expected case file contents.")
+        return _encode(load(obj["case"].encode("utf-8")))
     pair = {"agent", "receipts"}
     both = pair | {"baseline_agent", "baseline_receipts"}
     if not isinstance(obj, dict) or (set(obj) - {"otel"}) not in (pair, both):
@@ -37,6 +42,10 @@ def _process(body):
 
     result = {"current": load(""), "baseline": load("baseline_") if both <= set(obj) else None}
     enrich(result, obj["otel"].encode() if "otel" in obj else None)
+    return _encode(result)
+
+
+def _encode(result):
     # Claim snapshots can repeat evidence. Bound expanded output as well as uploads.
     output = bytearray()
     for fragment in json.JSONEncoder(separators=(",", ":")).iterencode(result):

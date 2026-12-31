@@ -11,7 +11,7 @@
 它不是 Agent 运行时、重试管理器、权威台账或签名验证器。
 无需网络、模型、仪器或第三方运行依赖。
 
-## 回放工作台 · 0.4
+## 回放工作台 · 0.5
 
 **导出超时了，重试后到底写了几份？** 把 Agent 的说法和存储端回执放在一起检查。不需要模型密钥、数据库或外部服务。在项目根目录使用 Python 3.10 及以上版本：
 
@@ -30,6 +30,32 @@ receiptboundary-studio
 | report.txt | 同名文件阻止创建目录，Agent 在报错后仍宣称成功，没有回执支持。 |
 
 点击 **Import logs**，为每次运行分别选择或拖入下文约定的两份 UTF-8 JSONL 文件，不直接接受任意框架的原始日志。本机进程在内存中核对，刷新恢复演示，Ctrl+C 停止服务。请勿分享临时地址或通过代理暴露服务。导出的 JSON 是两次运行的审计报告，不是可重新导入的事件流。
+
+### 排查一次数据库提交超时
+
+两边看到的都是超时后重试成功，**但只有一边写了两份**。安装后在仓库根目录运行，使用未占用的输出路径。程序在真实 SQLite 事务提交完成后模拟响应丢失，再用独立连接读取已提交的行。保护组给操作标识加唯一约束，若相同标识对应不同内容则拒绝复用。
+
+```bash
+python examples/sqlite_retry.py retry --operations 3
+receiptboundary-case pack --agent retry/agent.jsonl --receipts retry/receipts.jsonl \
+  --baseline-agent retry/baseline-agent.jsonl --baseline-receipts retry/baseline-receipts.jsonl \
+  --output retry.rbcase.json
+receiptboundary-case open retry.rbcase.json --output retry.html
+receiptboundary-history --pair retry/agent.jsonl retry/receipts.jsonl \
+  --pair retry/baseline-agent.jsonl retry/baseline-receipts.jsonl --format html > history.html
+receiptboundary-sarif --agent retry/agent.jsonl --receipts retry/receipts.jsonl \
+  --agent-uri retry/agent.jsonl --receipt-uri retry/receipts.jsonl > retry.sarif
+```
+
+预期分别写入 **6 行和 3 行**。打开 `retry.html`，点 **Compare runs** 查看多出的回执。由于当前运行有异常，`case open` 和 `sarif` 会返回 1，请逐条执行。打包和历史分析成功时返回 0，不代表审计无异常。输入无效返回 2。Shell 重定向会覆盖同名文件。
+
+| 操作 | 说明 |
+| --- | --- |
+| **Import logs → Portable case** | 校验原始数据长度和 SHA-256，再重新审计。命令行打包还可附 `--otel`。包内含完整原始数据，包括界面过滤掉的敏感追踪属性，未经加密，不能验证发送方身份。不含制品文件、旧结论或笔记。每个成员限 16 MiB，整包限 112 MiB；工作台请求上限仍为 8 MiB。 |
+| **Bookmark event → Bookmarks** | 给事件加笔记并跳回证据，关闭前请下载。导入时核对当前与基线的 Agent 和回执哈希及事件标识，不绑定遥测或制品。JSON 包含笔记正文和原始标识。回放时左右键切换，Esc 暂停。 |
+| **OpenTelemetry → Call tree** | 在内置演示中查看嵌套调用。直接子调用的重叠区间只算一次。标记缺失父节点和循环引用。跨服务或时间异常时可能不估算覆盖时间。时间条不是 CPU 用时或因果关键路径。 |
+| **History** | 按指定顺序提供至多 64 对日志（总计 64 MiB、10 万单元格）。完全重复的输入只算一次；同一运行 ID 对应不同输入则拒绝。**0** 表示已观测但没发现该问题，**—** 表示未覆盖。同一故障可能影响多个检查项。报告含原始标识。 |
+| **SARIF 2.1.0** | 本地导出可靠性问题，定位到 JSONL 实际行号。对已纳入版本控制的输入请显式指定仓库相对路径。不自动上传，不将问题归因到源码。分享前检查路径和计数。 |
 
 ### 在本地复现故障
 

@@ -12,7 +12,7 @@ a claim's collector-sequence boundary and what appeared by the end of the bundle
 It is not an agent runtime, retry manager, source of truth, or signature verifier.
 No network, models, instruments, or runtime dependencies.
 
-## Replay Studio · 0.4
+## Replay Studio · 0.5
 
 **The export timed out. Did it write twice?** Compare the agent's story with what the store actually recorded. No model key, database or external service. Python 3.10+ from a checkout:
 
@@ -31,6 +31,32 @@ Open the private loopback URL printed in your terminal. Start on **results.csv �
 | report.txt | A file blocks directory creation. A claim follows the error without a receipt. |
 
 **Import logs** accepts a pair of UTF-8 JSONL files per run in the contract below, not arbitrary framework traces. Choose or drop a file into each field. The local process checks them in memory. Reload to reset to the demo. Stop with Ctrl+C. Never share the session URL or expose this desktop tool through a proxy. Exported JSON contains audit reports for both lanes, not a re-importable event stream.
+
+### Investigate a lost commit response
+
+Both clients see the same timeout followed by a successful retry. **Only one writes twice.** Run from the installed checkout in a fresh directory for outputs. The SQLite commits are real; the response loss is injected after commit. A separate connection reads the resulting rows. The protected writer enforces a unique operation key and rejects different bytes on a key collision.
+
+```bash
+python examples/sqlite_retry.py retry --operations 3
+receiptboundary-case pack --agent retry/agent.jsonl --receipts retry/receipts.jsonl \
+  --baseline-agent retry/baseline-agent.jsonl --baseline-receipts retry/baseline-receipts.jsonl \
+  --output retry.rbcase.json
+receiptboundary-case open retry.rbcase.json --output retry.html
+receiptboundary-history --pair retry/agent.jsonl retry/receipts.jsonl \
+  --pair retry/baseline-agent.jsonl retry/baseline-receipts.jsonl --format html > history.html
+receiptboundary-sarif --agent retry/agent.jsonl --receipts retry/receipts.jsonl \
+  --agent-uri retry/agent.jsonl --receipt-uri retry/receipts.jsonl > retry.sarif
+```
+
+Expect **6 rows vs 3**. Open `retry.html` and choose **Compare runs**: the extra receipt is the difference. Both `case open` and `sarif` intentionally exit 1 for current findings; use the commands individually. Case packing and history return 0 on success, not a clean verdict. Invalid input returns 2. Shell redirection replaces existing files.
+
+| Workflow | Interpretation |
+| --- | --- |
+| **Import logs → Portable case** | Rechecks byte lengths and SHA-256 before fresh audit. CLI pack also accepts `--otel`. A case contains full original bytes, including any sensitive trace attributes, not just the filtered view. No encryption or sender authentication. No artifact files, saved verdicts or notes. 16 MiB per member, 112 MiB envelope; Studio's 8 MiB request cap still applies. |
+| **Bookmark event → Bookmarks** | Add private notes and jump back to evidence. Download before closing. Re-import checks both lanes' agent and receipt hashes plus event identity; not bound to telemetry or artifact files. JSON contains note text and IDs. Left/right step through replay; Esc pauses. |
+| **OpenTelemetry → Call tree** | Inspect the nested demo in Studio. Overlapping direct child intervals count once. Missing parents and cycles are flagged. Cross-service or invalid intervals may have no coverage estimate. Bars reflect recorded times, not CPU time or a causal critical path. |
+| **History** | Supply up to 64 ordered pairs (64 MiB total, 100k cells). Exact repeats count once; a reused run ID with changed inputs is rejected. **0** is observed without this finding; **—** is no coverage. One fault can affect several scopes. The report includes identifiers. |
+| **SARIF 2.1.0** | Local reliability findings link to physical JSONL lines. Set repository-relative labels explicitly for tracked sources. No upload, no automatic source-code attribution. Review labels and counts before sharing. |
 
 ### Reproduce the incident on disk
 

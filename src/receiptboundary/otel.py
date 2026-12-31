@@ -7,6 +7,7 @@ import re
 import sys
 
 from .audit import InputError, _unique
+from .trace_tree import trace_tree
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SPANS = 4096
@@ -135,7 +136,7 @@ def telemetry(raw, events):
                     counts[match] += 1
                     counts["clock_skew"] += end < start
                     counts["errors"] += status == "error"
-    return {"spans": spans, "summary": dict(counts)}
+    return {"spans": spans, "summary": dict(counts), "tree": trace_tree(spans)}
 
 
 def _read(path):

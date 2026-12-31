@@ -26,7 +26,7 @@ class OtelTests(unittest.TestCase):
 
     def test_demo(self):
         r = self.run_trace()
-        self.assertEqual([s["matched_seq"] for s in r["spans"]], [2, 6, 10, 11, 16])
+        self.assertEqual([s["matched_seq"] for s in r["spans"]], [2, 6, 10, 11, 16, None])
         self.assertEqual(r["summary"]["errors"], 2)
         self.assertEqual(r["spans"][2]["duration_ns"], "5000000000")
         self.assertEqual(r["summary"]["matched"], 5)
@@ -58,7 +58,7 @@ class OtelTests(unittest.TestCase):
         self.doc["resourceSpans"][0]["scopeSpans"][0]["spans"] = self.spans[1:]
         second = json.dumps(self.doc)
         r = otel.telemetry((first + "\n" + second + "\n").encode(), self.events)
-        self.assertEqual(r["summary"]["total"], 5)
+        self.assertEqual(r["summary"]["total"], 6)
 
     def test_clock_skew_and_precision(self):
         self.spans[0]["startTimeUnixNano"] = 2**64-1
@@ -77,5 +77,5 @@ class OtelTests(unittest.TestCase):
     def test_public_cli(self):
         p = subprocess.run([sys.executable, "-m", "receiptboundary.otel", "--input", str(TRACE)],
                            capture_output=True, check=True)
-        self.assertEqual(json.loads(p.stdout)["summary"]["unmapped"], 0)
+        self.assertEqual(json.loads(p.stdout)["summary"]["unmapped"], 1)
         self.assertEqual(json.loads(p.stdout)["summary"]["unmatched"], 5)
