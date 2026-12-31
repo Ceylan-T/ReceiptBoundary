@@ -1,0 +1,3 @@
+{"seq":1,"kind":"intent","run_id":"planned-demo","operation_id":"report-export","output_id":"result.csv","digest":"sha256:e7488e1b10bfe43ef2829b66a39a4063c80d966a29542e71da05b4bb7bd34d30"}
+{"seq":2,"kind":"tool_outcome","run_id":"planned-demo","operation_id":"report-export","output_id":"result.csv","attempt_id":"a1","outcome":"api_completed"}
+{"seq":4,"kind":"claim","run_id":"planned-demo","operation_id":"report-export","output_id":"result.csv","digest":"sha256:e7488e1b10bfe43ef2829b66a39a4063c80d966a29542e71da05b4bb7bd34d30"}

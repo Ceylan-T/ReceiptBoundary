@@ -1,0 +1,1 @@
+{"seq":3,"kind":"effect","run_id":"planned-demo","operation_id":"report-export","output_id":"result.csv","effect_id":"sink-copy-1","digest":"sha256:e7488e1b10bfe43ef2829b66a39a4063c80d966a29542e71da05b4bb7bd34d30"}

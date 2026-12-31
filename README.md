@@ -12,7 +12,7 @@ a claim's collector-sequence boundary and what appeared by the end of the bundle
 It is not an agent runtime, retry manager, source of truth, or signature verifier.
 No network, models, instruments, or runtime dependencies.
 
-## Replay Studio · 0.6
+## Replay Studio · 0.7
 
 **The export timed out. Did it write twice?** Compare the agent's story with what the store actually recorded. No model key, database or external service. Python 3.10+ from a checkout:
 
@@ -109,6 +109,53 @@ receiptboundary-share --agent capture/agent.jsonl --receipts capture/receipts.js
 - Compare runs matches operation and output, then aligns event signatures with a longest common subsequence (2 million cell cap). Repeated signatures can admit several alignments. Check the raw events for exact IDs.
 - Replay exit codes reflect the current run: **0** clean, **1** findings, **2** invalid input or generation error. Baseline options are paired and optional. For current bytes add the existing artifact flags below. HTML includes both event streams: keep it private. Write to a new file outside the artifact root on a filesystem with hard links.
 - Limits per lane: 4,096 events, 16 MiB per export, safe integer sequences up to 2^53−1. Highly repetitive claim/receipt expansions may be rejected. Studio caps JSON requests at 8 MiB and reports at 32 MiB; standalone embedded JSON at 64 MiB. For large traces export a coherent operation with its full evidence, not an arbitrary slice.
+
+### Check expected outputs that never appear in the logs
+
+Ordinary reconciliation starts with recorded intents. If an Agent silently
+omits an entire intended output, neither its intent nor its receipt may exist.
+A report of zero reconciliation findings does not establish that the whole
+task was completed. The independently supplied completion contract closes
+this observation-scope gap for an explicit checklist.
+
+```bash
+receiptboundary --agent examples/completion/agent.jsonl --receipts examples/completion/receipts.jsonl
+receiptboundary-completion --agent examples/completion/agent.jsonl --receipts examples/completion/receipts.jsonl --contract examples/completion/contract.json --format html > completion.html
+```
+
+The first command exits **0**: `result.csv` has an independently recorded effect
+at sequence 3, before the Agent's claim at sequence 4. The second exits **1**:
+the separately declared contract also requires `summary.txt`, but that
+identity has no intent, receipt or claim at all. Open `completion.html` to view
+the planned-output list and its evidence. The events and expected payloads are
+synthetic; the demo does not write either output or connect to a live agent.
+
+- [Completion contract](examples/completion/contract.json) schema has
+  `schema_version: 1`, `unexpected: "allow" | "reject"`, and `expected`
+  (1–4,096 distinct entries). Each entry explicitly declares
+  `run_id`, `operation_id`, `output_id` and boolean `required_claim`.
+  Optional `digest` binds a known immutable expected payload, using the
+  existing `sha256:` prefix and lowercase hexadecimal value. Supply the
+  checklist from trusted workflow requirements, not by deriving it from the
+  same observed intent log after execution. Do not copy an actual receipt's
+  digest into a missing requirement just to make it pass.
+- Required identities need an intent and supported end-of-bundle receipts.
+  A required claim must appear; claims are assessed at their own collector
+  boundaries, not retrospectively by a later receipt. Unexpected identities
+  are distinguished by the configured policy rather than silently reclassified
+  as expected outputs. Matching uses exact existing logical identities; no
+  inferred filename, sample mapping or temporal matching.
+- Reports include both input SHA-256 hashes and the contract SHA-256; select
+  JSON (default) for structured evidence. The standalone CLI returns **0**
+  for a complete checklist under the chosen contract, **1** for unmet
+  completion requirements, **2** for invalid or unsafe input/usage. The original
+  receipt audit and its exit semantics remain unchanged. Bounds: 1 MiB contract,
+  4,096 explicitly expected outputs, 16 MiB per event stream and 64 MiB report.
+- This establishes consistency of supplied evidence with a declared checklist,
+  not that the checklist exhausts the real task, a receipt is authentic, a
+  missing event proves absence of an effect, or a retry is safe. Keep identifiers
+  and input hashes private as needed. No network, model calls, task execution or
+  output mutation; shell redirection replaces existing report paths.
 
 ## Quick start
 

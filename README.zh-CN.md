@@ -11,7 +11,7 @@
 它不是 Agent 运行时、重试管理器、权威台账或签名验证器。
 无需网络、模型、仪器或第三方运行依赖。
 
-## 回放工作台 · 0.6
+## 回放工作台 · 0.7
 
 **导出超时了，重试后到底写了几份？** 把 Agent 的说法和存储端回执放在一起检查。不需要模型密钥、数据库或外部服务。在项目根目录使用 Python 3.10 及以上版本：
 
@@ -108,6 +108,45 @@ receiptboundary-share --agent capture/agent.jsonl --receipts capture/receipts.js
 - Compare runs 先匹配操作和输出，再按事件特征用最长公共子序列对齐（最多 200 万个单元格）。重复事件可能有多种对齐方式，请回看原始事件核实 ID。
 - 退出码只取决于当前运行：**0** 无发现、**1** 有发现、**2** 输入或生成失败。基线文件可成对省略。核对当前文件字节请加下文的制品参数。HTML 内含两份运行的事件，请妥善保管。保存到制品根目录外支持硬链接的文件系统，不覆盖旧文件。
 - 每次运行最多 4096 个事件、每个导出文件 16 MiB，序号上限为 2^53−1。过多的声明与重复回执组合可能被拒绝。工作台的 JSON 请求上限为 8 MiB，返回报告上限为 32 MiB；离线 HTML 内嵌 JSON 上限为 64 MiB。大日志应按完整操作和关联证据导出，不要任意截断。
+
+### 核查完全没有出现在日志中的预期输出
+
+普通对账始于已记录的 intent。如果 Agent 漏掉一项完整的预期输出，
+其 intent 和回执可能都不存在。因此对账零发现并不代表整个任务已经完成。
+独立提供完成契约，可以针对明确声明的清单补上这一观察范围缺口。
+
+```bash
+receiptboundary --agent examples/completion/agent.jsonl --receipts examples/completion/receipts.jsonl
+receiptboundary-completion --agent examples/completion/agent.jsonl --receipts examples/completion/receipts.jsonl --contract examples/completion/contract.json --format html > completion.html
+```
+
+第一条命令退出码为 **0**：`result.csv` 在第 3 条采集事件有独立记录的
+效果回执，第 4 条才由 Agent 声称成功。第二条退出码为 **1**：另行声明的
+契约还要求 `summary.txt`，但这个身份连 intent、回执和声明都没有。
+本地打开 `completion.html` 查看预期输出清单及证据。
+示例事件和预期内容都是合成数据，不实际写入这两个输出，也不连接真实 Agent。
+
+- [完成契约](examples/completion/contract.json) 包含 `schema_version: 1`、
+  `unexpected: "allow" | "reject"` 与 `expected`（1–4,096 项不重复的输出）。
+  每项明确声明 `run_id`、`operation_id`、`output_id` 及布尔值
+  `required_claim`。可选 `digest` 使用现有的 `sha256:` 前缀和小写
+  十六进制值，绑定已知的预期不可变内容。清单应来自可信的工作流需求，
+  而不是从执行后的同一份 intent 日志反推；不能为了符合契约直接把实际
+  回执中的摘要填入缺失的预期约束。
+- 必需身份需要有 intent 和整包结束时获证据支持的回执。
+  要求的声明必须存在，并按声明自己的采集序号边界检查证据，
+  不能用后来出现的回执倒推当时已经有证据。按照配置策略区分意料外的身份，
+  不悄悄视为已计划输出。使用现有逻辑身份精确匹配，不推断文件名、样本映射
+  或时间关系。
+- 报告包含两份输入的 SHA-256 和契约的 SHA-256；选择默认 JSON
+  可获得结构化证据。独立 CLI 返回 **0** 表示按照给定契约清单完成，
+  **1** 表示完成要求不满足，**2** 表示输入或参数无效或不安全。
+  原有回执对账及其退出码不变。限制：契约 1 MiB、预期输出 4,096 项、
+  每份事件流 16 MiB，报告 64 MiB。
+- 该功能只验证提供的证据与声明清单是否一致，不能证明清单覆盖真实任务的
+  全部需求、回执真实、缺失事件意味着未发生效果、或允许安全重试。
+  按需要保管私有标识和文件指纹。不联网、不调用模型、不执行任务、
+  不修改输出；Shell 重定向可能覆盖旧报告路径。
 
 ## 快速开始
 

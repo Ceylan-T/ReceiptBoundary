@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "unexpected": "reject",
+  "expected": [
+    {
+      "run_id": "planned-demo",
+      "operation_id": "report-export",
+      "output_id": "result.csv",
+      "required_claim": true,
+      "digest": "sha256:e7488e1b10bfe43ef2829b66a39a4063c80d966a29542e71da05b4bb7bd34d30"
+    },
+    {
+      "run_id": "planned-demo",
+      "operation_id": "report-export",
+      "output_id": "summary.txt",
+      "required_claim": true,
+      "digest": "sha256:d289b87cac84621d26492fbddfe477a7844d6f2eb6b96e7aab44eb8837646298"
+    }
+  ]
+}
