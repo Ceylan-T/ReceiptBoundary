@@ -3,3 +3,5 @@
 /examples/artifact-receipts.jsonl -text
 /examples/artifact-manifest.json -text
 /examples/artifacts/plate-result.csv -text
+
+/src/receiptboundary/demo/*.jsonl -text

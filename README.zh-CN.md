@@ -11,6 +11,42 @@
 它不是 Agent 运行时、重试管理器、权威台账或签名验证器。
 无需网络、模型、仪器或第三方运行依赖。
 
+## 回放工作台 · 0.3
+
+**导出超时了，重试后到底写了几份？** 把 Agent 的说法和存储端回执放在一起检查。不需要模型密钥、数据库或外部服务。在项目根目录使用 Python 3.10 及以上版本：
+
+```bash
+python -m pip install .
+receiptboundary-studio
+```
+
+打开终端打印的本机临时地址。先看 **results.csv → Compare runs**：第二步从正常返回变成了超时。切回 **Replay** 点第 12 条声明，此时还没收到回执。第 13、14 条记录显示两个不同的副本，并非同一回执的重复投递。**Audit evidence** 可以查看源文件行号、内容摘要和声明时的证据。
+
+| 演示输出 | 排查重点 |
+| --- | --- |
+| index.json | 正常对照：声明前已有一条回执。 |
+| summary.csv | 第 7 条先报成功，第 8 条才拿到证据。 |
+| results.csv | 写入后响应丢失，引发重试。内容相同，副本 ID 不同。 |
+| report.txt | 同名文件阻止创建目录，Agent 在报错后仍宣称成功，没有回执支持。 |
+
+点击 **Import logs**，为每次运行分别选择或拖入下文约定的两份 UTF-8 JSONL 文件，不直接接受任意框架的原始日志。本机进程在内存中核对，刷新恢复演示，Ctrl+C 停止服务。请勿分享临时地址或通过代理暴露服务。导出的 JSON 是两次运行的审计报告，不是可重新导入的事件流。
+
+### 在本地复现故障
+
+```bash
+receiptboundary-replay --demo --output demo.html
+python examples/reproduce.py capture
+receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.jsonl \
+  --baseline-agent capture/baseline-agent.jsonl --baseline-receipts capture/baseline-receipts.jsonl \
+  --output incident.html
+```
+
+生成的 HTML 可离线打开，不需要运行服务。两条回放命令预期均返回 **1**。每次请使用新的文件名和目录名。Agent、数据和响应丢失是模拟的，文件写入和建目录失败是真实的。观察器在同一进程中另行读取磁盘，不构成独立信任来源。可在 `capture/incident/results.csv/` 查看两份副本。
+
+- 时间轴只显示所选输出，拖动时保留最终结论。对比按操作和输出标识精确匹配，再逐位置比较事件类型、工具结果和摘要，不按时间或尝试编号对齐。中间插入事件会导致后续错位。基线有多个匹配时不猜测。
+- 退出码只取决于当前运行：**0** 无发现、**1** 有发现、**2** 输入或生成失败。基线文件可成对省略。核对当前文件字节请加下文的制品参数。HTML 内含两份运行的事件，请妥善保管。保存到制品根目录外支持硬链接的文件系统，不覆盖旧文件。
+- 每次运行最多 4096 个事件、每个导出文件 16 MiB，序号上限为 2^53−1。过多的声明与重复回执组合可能被拒绝。工作台的 JSON 请求上限为 8 MiB，返回报告上限为 32 MiB；离线 HTML 内嵌 JSON 上限为 64 MiB。大日志应按完整操作和关联证据导出，不要任意截断。
+
 ## 快速开始
 
 Python 3.10+，在本地仓库目录中运行：

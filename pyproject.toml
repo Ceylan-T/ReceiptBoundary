@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "receiptboundary"
-version = "0.2.0"
+version = "0.3.0"
 description = "Offline reconciliation of agent claims and separately exported effect receipts"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,7 +13,12 @@ license-files = ["LICENSE"]
 dependencies = []
 
 [project.scripts]
+receiptboundary-replay = "receiptboundary.replay:main"
+receiptboundary-studio = "receiptboundary.studio:main"
 receiptboundary = "receiptboundary.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+receiptboundary = ["workbench.html", "demo/*.jsonl"]

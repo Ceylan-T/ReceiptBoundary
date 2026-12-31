@@ -1,0 +1,4 @@
+{"seq":3,"kind":"effect","run_id":"incident","operation_id":"export","output_id":"index.json","effect_id":"incident/index.json/copy-1","digest":"sha256:35bc0973f7acb4085662c4ce85f1213d9382978280acc7b907e53345187d9201"}
+{"seq":8,"kind":"effect","run_id":"incident","operation_id":"export","output_id":"summary.csv","effect_id":"incident/summary.csv/copy-1","digest":"sha256:74d9e10940d0d09cde2a4dbeef865ddff872a31e50e2526966dbc33d67be5f3f"}
+{"seq":13,"kind":"effect","run_id":"incident","operation_id":"export","output_id":"results.csv","effect_id":"incident/results.csv/copy-1","digest":"sha256:3de806b37387f7e6056836e425e0cdf92f7aad20d7b22f68e9f925fe9d63c395"}
+{"seq":14,"kind":"effect","run_id":"incident","operation_id":"export","output_id":"results.csv","effect_id":"incident/results.csv/copy-2","digest":"sha256:3de806b37387f7e6056836e425e0cdf92f7aad20d7b22f68e9f925fe9d63c395"}

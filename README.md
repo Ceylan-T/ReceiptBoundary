@@ -12,6 +12,42 @@ a claim's collector-sequence boundary and what appeared by the end of the bundle
 It is not an agent runtime, retry manager, source of truth, or signature verifier.
 No network, models, instruments, or runtime dependencies.
 
+## Replay Studio · 0.3
+
+**The export timed out. Did it write twice?** Compare the agent's story with what the store actually recorded. No model key, database or external service. Python 3.10+ from a checkout:
+
+```bash
+python -m pip install .
+receiptboundary-studio
+```
+
+Open the private loopback URL printed in your terminal. Start on **results.csv → Compare runs**. The second step changes from a completed call to a timeout. In **Replay**, select claim #12: no receipt was visible yet. #13 and #14 then identify separate copies, not just a second delivery of the same receipt. **Audit evidence** shows source lines, payload digests and snapshots.
+
+| Demo output | What to investigate |
+| --- | --- |
+| index.json | Normal control: one receipt before the claim. |
+| summary.csv | Claim #7 precedes receipt #8. Evidence arrived late. |
+| results.csv | Lost response after write, then retry. Same bytes, two IDs. |
+| report.txt | A file blocks directory creation. A claim follows the error without a receipt. |
+
+**Import logs** accepts a pair of UTF-8 JSONL files per run in the contract below, not arbitrary framework traces. Choose or drop a file into each field. The local process checks them in memory. Reload to reset to the demo. Stop with Ctrl+C. Never share the session URL or expose this desktop tool through a proxy. Exported JSON contains audit reports for both lanes, not a re-importable event stream.
+
+### Reproduce the incident on disk
+
+```bash
+receiptboundary-replay --demo --output demo.html
+python examples/reproduce.py capture
+receiptboundary-replay --agent capture/agent.jsonl --receipts capture/receipts.jsonl \
+  --baseline-agent capture/baseline-agent.jsonl --baseline-receipts capture/baseline-receipts.jsonl \
+  --output incident.html
+```
+
+Open either generated HTML directly; no server is needed for playback. Both replay commands intentionally exit **1**. Use new names each time. The agent, payloads and lost response are simulated. The writes and blocked directory error are real. A separate read path in the same process inspects the files; it is not an independent trust boundary. Inspect `capture/incident/results.csv/` for both copies.
+
+- The timeline is scoped to the selected output. The final verdict remains visible while scrubbing. Compare matches exact operation and output IDs across runs, then compares kind, outcome and digest by position, not time or ID. An insertion can shift later rows. Ambiguous baseline matches aren't guessed.
+- Replay exit codes reflect the current run: **0** clean, **1** findings, **2** invalid input or generation error. Baseline options are paired and optional. For current bytes add the existing artifact flags below. HTML includes both event streams: keep it private. Write to a new file outside the artifact root on a filesystem with hard links.
+- Limits per lane: 4,096 events, 16 MiB per export, safe integer sequences up to 2^53−1. Highly repetitive claim/receipt expansions may be rejected. Studio caps JSON requests at 8 MiB and reports at 32 MiB; standalone embedded JSON at 64 MiB. For large traces export a coherent operation with its full evidence, not an arbitrary slice.
+
 ## Quick start
 
 Python 3.10+. From a local checkout:

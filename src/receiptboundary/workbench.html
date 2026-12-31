@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ReceiptBoundary · Replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#182641;font:15px/1.5 system-ui,sans-serif}
+header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{background:#112039;color:white;padding:16px 4%;font-weight:700;font-size:17px}
+header span{color:#95ded1;font:12px monospace;letter-spacing:1px}
+main{max-width:1440px;margin:auto;padding:24px 4%}
+h1,h2,p{margin:0 0 10px}h1{font-size:clamp(23px,3vw,34px);letter-spacing:-1px}h2{font-size:17px}
+button,input,select{font:inherit;border:1px solid #cad1dd;border-radius:7px;background:white;color:inherit;padding:7px 11px;max-width:100%}
+button{cursor:pointer;font-weight:550;font-size:14px}button:hover{border-color:#078778}
+button:disabled{opacity:.4;cursor:default}button.active,.primary{background:#14665e;color:white;border-color:#14665e}
+.push{margin-left:auto}header button{color:#112039}
+small,summary,.sub{color:#536581;font-size:13px}summary{cursor:pointer}
+.layout{display:grid;grid-template-columns:minmax(210px,24%) minmax(0,1fr);gap:18px;margin:18px 0}
+.panel,dialog{background:white;border-radius:12px;border:1px solid #dce1ea;padding:18px;min-width:0;overflow-wrap:anywhere}
+aside button{display:block;text-align:left;width:100%;margin-top:9px;padding:11px}
+aside button.selected{background:#eaf7f5;border-color:#148372}
+aside input{width:100%;margin-block:8px}
+.eyebrow{font:600 11px monospace;letter-spacing:1.3px;text-transform:uppercase;color:#63758a}
+.tag{display:inline-block;padding:3px 8px;border-radius:5px;font:600 12px/1.5 system-ui;color:#145f52;background:#dff4ee}
+.warn{color:#982f13;background:#ffebe0}.neutral{background:#edf0f7;color:#475875}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{background:#f6f8fb;border-radius:8px;padding:13px;margin-block:9px}
+.track{border-left:2px solid #ced7e6;margin:14px 0 10px 9px;padding-left:16px}
+.event{position:relative;display:block;width:100%;text-align:left;margin:7px 0;border:1px solid #e1e6ef;padding:11px}
+.event:before{content:'';position:absolute;left:-23px;top:16px;border-radius:50%;background:#5d7495;width:9px;height:9px;border:1px solid white}
+.event.effect:before{background:#008572}.event.claim:before{background:#db712d}
+.event.selected{border-color:#166f66;box-shadow:0 0 0 1px #166f66}
+pre{white-space:pre-wrap;word-break:break-all;background:#14243e;color:#dce9ff;padding:13px;border-radius:7px;font:12px/1.6 monospace;max-height:340px;overflow:auto}
+input[type=range]{flex:1;min-width:60px;accent-color:#14665e}
+details{margin-top:12px}dialog{max-width:min(650px,94vw)}dialog::backdrop{background:#11203988}
+label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;margin-top:4px;padding:13px;border-style:dashed;background:#f5f9fa}
+[hidden]{display:none!important}
+@media(max-width:760px){.layout,.cols{grid-template-columns:1fr}.panel{padding:12px}aside #list{max-height:230px;overflow:auto}header span{display:none}.push{margin-left:0}}
+@media print{header,aside,nav,#controls,button#save{display:none}.layout{display:block}.event{break-inside:avoid}}
+</style>
+<header>◈ ReceiptBoundary <span> / REPLAY STUDIO</span><button class="push" id="open" hidden>Import logs</button><button id="save">Export audit JSON</button></header>
+<main>
+<div class="eyebrow">Investigation · Current bundle</div>
+<h1 id="title"></h1>
+<div class="row" id="metrics"></div>
+<div class="layout">
+<aside class="panel"><h2>Outputs</h2>
+<input type="search" id="search" placeholder="Search run, task or file" aria-label="Search outputs">
+<label><input id="filter" type="checkbox"> Findings only</label>
+<div id="list"></div>
+</aside>
+<section class="panel">
+<nav><button id="timeline">Replay</button><button id="compare">Compare runs</button><button id="evidence">Audit evidence</button></nav>
+<hr style="border:0;border-top:1px solid #e1e6ef;margin:16px 0">
+<div id="view"></div>
+</section></div>
+<p class="sub">Collector order, not wall time. A receipt is a recorded effect, not proof of authenticity. A missing receipt does not establish that a retry is safe. Replay never executes tools.</p>
+</main>
+<dialog id="importer">
+<h2>Open local JSONL files</h2>
+<p>Drop a file into each field or choose it. The local Python process checks the bundle in memory. No remote upload.</p>
+<form id="load">
+<label>Current · agent<input required type="file" name="agent"></label>
+<label>Current · receipts (can be empty)<input required type="file" name="receipts"></label>
+<details><summary>Compare with a baseline</summary>
+<label>Baseline · agent<input type="file" name="baseline_agent"></label>
+<label>Baseline · receipts<input type="file" name="baseline_receipts"></label></details>
+<p role="alert" id="error"></p>
+<button type="button" id="cancel">Cancel</button> <button class="primary">Audit and open</button></form></dialog>
+<script id="data" type="application/json">__BUNDLE__</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+function add(parent, tag, label, cls='') {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = label;
+  parent.append(el);
+  return el;
+}
+const box = (p,c='') => add(p,'div','',c);
+const badge = (p,t,c) => add(p,'span',t,'tag '+(c||''));
+const raw = (p,v) => add(p,'pre',JSON.stringify(v,null,2));
+const key = e => JSON.stringify([e.run_id,e.operation_id,e.output_id]);
+const pair = e => JSON.stringify([e.operation_id,e.output_id]);
+function index(run) {
+  const all = new Map();
+  for (const output of run.report.outputs) {
+    all.set(key(output.identity), {id:output.identity, output, events:[], files:[]});
+  }
+  for (const e of run.events) {
+    if (!all.has(key(e))) all.set(key(e),{id:e,events:[],files:[]});
+    all.get(key(e)).events.push(e);
+  }
+  for (const f of run.report.artifact_verification?.entries || []) all.get(key(f.identity)).files.push(f);
+  return [...all.values()];
+}
+function explain(s) {
+  if (s.supported) return 'Supported';
+  const reasons = [];
+  if (s.multiple_effect_ids) reasons.push('Multiple effect IDs');
+  if (s.conflicts.length) reasons.push('Conflicting effect ID');
+  if (s.pre_intent_receipts.length) reasons.push('Pre-intent receipt');
+  if (s.digest_mismatches.length) reasons.push('Digest mismatch');
+  if (s.claim_digest_differs_from_intent) reasons.push('Claim changed payload');
+  return reasons.join(' · ') || 'No matching effect';
+}
+function verdict(o) {
+  if (!o.output) return 'Unmatched receipt';
+  if (!o.output.by_end.supported) return explain(o.output.by_end);
+  const file=o.files.find(f=>f.status!=='matching');
+  if (file) return 'Artifact: '+file.status;
+  if (o.output.claims.some(c=>!c.by_end.supported)) return 'Unsupported claim';
+  if (o.output.claims.some(c=>!c.at_claim.supported)) return 'Late evidence';
+  return 'Supported';
+}
+const flagged = o => verdict(o)!=='Supported';
+const names = {intent:'Intent',tool_outcome:'Tool',claim:'Claim',effect:'Receipt'};
+let bundle, rows, base, selected, mode='timeline', cursor=0, timer;
+function stop(){clearInterval(timer);timer=null;if($('play')) $('play').textContent='Play'}
+function choose(o) {
+  stop(); selected=o;
+  cursor=o.events.length-1;
+  drawList(); render();
+}
+function init(data) {
+  bundle=data;rows=index(data.current);base=data.baseline?index(data.baseline):[];
+  $('search').value=''; $('filter').checked=false;mode='timeline';
+  $('compare').disabled=!base.length;
+  const issues=rows.filter(flagged);
+  $('title').textContent=issues.length?issues.length+' of '+rows.length+' outputs need review':'No audit findings';
+  const m=$('metrics'); m.replaceChildren();
+  for(const t of [data.current.events.length+' events', new Set(rows.map(o=>o.id.run_id)).size+' run(s)',data.current.report.unmatched_receipts.length+' unmatched receipts',base.length?'Baseline loaded':'No baseline',data.current.report.artifact_verification?'Bytes checked':'No byte check']) badge(m,t,'neutral');
+  choose(issues.find(o=>o.output?.by_end.multiple_effect_ids)||issues[0]||rows[0]);
+}
+function drawList(){
+  const list=$('list'); list.replaceChildren();
+  const query=$('search').value.toLowerCase();
+  for(const o of rows){
+    if(($('filter').checked&&!flagged(o)) || !key(o.id).toLowerCase().includes(query)) continue;
+    const b=add(list,'button','',o===selected?'selected':'');
+    add(b,'div',o.id.output_id);add(b,'small',o.id.run_id+' / '+o.id.operation_id);
+    badge(box(b),verdict(o),flagged(o)?'warn':''); b.onclick=()=>choose(o);
+  }
+  if(!list.childElementCount)add(list,'small','No matching outputs. Selection retained.');
+}
+function heading(p,o){
+  add(p,'h2',o.id.output_id);
+  add(p,'div',o.id.run_id+' / '+o.id.operation_id,'sub');
+}
+function claimInfo(p,c){
+  for(const [name,s] of [['At claim',c.at_claim],['By end',c.by_end]]){
+    const col=box(p,'card');add(col,'div',name,'eyebrow');badge(col,explain(s),s.supported?'':'warn');
+  }
+}
+function describe(e){
+  return '#'+e.seq+'  '+names[e.kind]+' · '+(e.outcome?e.attempt_id+' / '+e.outcome:e.effect_id||e.digest.slice(7,19)+'…');
+}
+function timeline(p,o){
+  const es=o.events;
+  const summary=box(p,'card');
+  add(summary,'div','Final assessment','eyebrow');
+  badge(summary,verdict(o),flagged(o)?'warn':'');
+  const ids=es.filter(e=>e.kind==='effect').map(e=>e.effect_id);
+  add(summary,'div',es.filter(e=>e.kind==='tool_outcome').length+' tool outcomes · '+ids.length+' receipt deliveries · '+new Set(ids).size+' distinct effect IDs');
+  if(o.output?.by_end.multiple_effect_ids)add(summary,'p','Check the store for separate writes before retrying. Different IDs were recorded for a once-only output.');
+  else if(ids.length>new Set(ids).size)add(summary,'p','Repeated delivery of the same ID does not by itself establish another write.');
+  const controls=box(p,'row');controls.id='controls';
+  const play=add(controls,'button','Play','primary');play.id='play';
+  const back=add(controls,'button','←');back.setAttribute('aria-label','Previous event');
+  const slider=add(controls,'input','');slider.type='range';slider.min=0;slider.max=es.length-1;slider.setAttribute('aria-label','Event position');
+  const next=add(controls,'button','→');next.setAttribute('aria-label','Next event');
+  const pos=add(controls,'small','');
+  const track=box(p,'track'),detail=box(p);
+  function step(i){
+    cursor=i;slider.value=i;pos.textContent=(i+1)+' / '+es.length;
+    back.disabled=i===0;next.disabled=i===es.length-1;
+    const e=es[i];track.replaceChildren();detail.replaceChildren();
+    for(let n=Math.max(0,i-5);n<=Math.min(i+5,es.length-1);n++){
+      const ev=es[n],b=add(track,'button',describe(ev),'event '+ev.kind+(n===i?' selected':''));
+      b.onclick=()=>{stop();step(n)};
+    }
+    const visible=es.slice(0,i+1).filter(x=>x.kind==='effect');
+    add(detail,'div','Through #'+e.seq+' · '+visible.length+' receipt(s) visible','eyebrow');
+    const claim=o.output?.claims.find(c=>c.evidence.seq===e.seq);
+    if(claim)claimInfo(box(detail,'cols'),claim);
+    raw(detail,e);
+    if(i===es.length-1)stop();
+  }
+  play.onclick=()=>{
+    if(timer){stop();return}
+    if(cursor===es.length-1)step(0);
+    if(es.length>1){play.textContent='Pause';timer=setInterval(()=>step(cursor+1),1050)}
+  };
+  slider.oninput=()=>{stop();step(Number(slider.value))};
+  back.onclick=()=>{stop();step(cursor-1)};next.onclick=()=>{stop();step(cursor+1)};
+  step(cursor);
+}
+function compare(p,o){
+  const matches=base.filter(b=>pair(b.id)===pair(o.id));
+  add(p,'p','Aligned by operation + output, then event position. Run, attempt and effect IDs are not compared across runs.','sub');
+  if(!matches.length){add(p,'p','Current only · no corresponding baseline output.')}
+  if(matches.length>1)add(p,'p','Ambiguous baseline: multiple runs contain this output. Compare one baseline run at a time.');
+  if(matches.length===1){
+    const b=matches[0];
+    const heads=box(p,'cols');
+    for(const [label,obj] of [['Baseline',b],['Current',o]]){
+      const head=box(heads,'card'); add(head,'div',label,'eyebrow');
+      heading(head,obj);badge(head,verdict(obj),flagged(obj)?'warn':'');
+    }
+    const sig=x=>x&&JSON.stringify([x.kind,x.outcome,x.digest]);
+    const size=Math.max(b.events.length,o.events.length);
+    let first=-1;
+    for(let i=0;i<size;i++)if(sig(b.events[i])!==sig(o.events[i])){first=i;break}
+    add(p,'p',first<0?'Same event kinds, outcomes and payloads. Check the verdicts separately.':'First difference at step '+(first+1)+' (kind, outcome or payload).');
+    for(let i=0;i<size;i++){
+      const row=box(p,'cols');
+      for(const ev of [b.events[i],o.events[i]]){
+        const cell=box(row,'card');
+        if(i===first)badge(cell,'Step '+(i+1),'warn');
+        add(cell,'div',ev?describe(ev):'—');
+        if(ev){const d=add(cell,'details','');add(d,'summary','Event JSON');raw(d,ev)}
+      }
+    }
+  }
+  const now=new Set(rows.map(x=>pair(x.id)));
+  const absent=base.filter(x=>!now.has(pair(x.id)));
+  if(absent.length){add(p,'h2','Only in baseline');for(const item of absent)heading(p,item)}
+}
+function render(){
+  const p=$('view'),o=selected;p.replaceChildren();
+  for(const id of ['timeline','compare','evidence'])$(id).classList.toggle('active',id===mode);
+  heading(p,o);
+  if(mode==='timeline')timeline(p,o);
+  if(mode==='compare')compare(p,o);
+  if(mode==='evidence'){
+    if(o.output){
+      for(const c of o.output.claims){
+        add(p,'div','Claim #'+c.evidence.seq+' · agent line '+c.evidence.line,'eyebrow');
+        claimInfo(box(p,'cols'),c);
+      }
+      if(!o.output.claims.length)add(p,'p','No claim recorded.');
+    }
+    if(o.files.length){add(p,'h2','Artifact bytes at audit time');raw(p,o.files)}
+    add(p,'h2','Collector evidence');
+    raw(p,o.output||bundle.current.report.unmatched_receipts.filter(r=>key(r.identity)===key(o.id)));
+    add(p,'h2','Input SHA-256');raw(p,bundle.current.report.input_sha256);
+  }
+}
+for(const id of ['timeline','compare','evidence'])$(id).onclick=()=>{stop();mode=id;render()};
+$('search').oninput=drawList;$('filter').onchange=drawList;
+$('save').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify({current:bundle.current.report,baseline:bundle.baseline?.report||null},null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download='receipt-audit.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
+if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search.includes('token=')){
+  $('open').hidden=false;
+  $('open').onclick=()=>{stop();$('error').textContent='';$('importer').showModal()};
+  $('cancel').onclick=()=>$('importer').close();
+  $('load').onsubmit=async ev=>{
+    ev.preventDefault();
+    const submit=ev.submitter;submit.disabled=true;
+    $('error').textContent='Checking…';
+    try{
+      const payload={};
+      let total=0;
+      for(const field of $('load').querySelectorAll('input')){
+        const file=field.files[0];if(!file)continue;
+        total+=file.size;if(total>8388608)throw Error('Import too large. Use the replay CLI.');
+        payload[field.name]=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+      }
+      const body=JSON.stringify(payload);
+      if(new Blob([body]).size>8388608)throw Error('Encoded request exceeds 8 MiB. Use the replay CLI.');
+      const response=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},body});
+      const result=await response.json();
+      if(!response.ok||result.error)throw Error(result.error||'Invalid bundle');
+      init(result);$('importer').close();$('load').reset();
+    }catch(err){$('error').textContent=err.message}
+    finally{submit.disabled=false}
+  };
+}
+init(JSON.parse($('data').textContent));
+</script></html>
