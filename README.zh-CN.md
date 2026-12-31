@@ -11,7 +11,7 @@
 它不是 Agent 运行时、重试管理器、权威台账或签名验证器。
 无需网络、模型、仪器或第三方运行依赖。
 
-## 回放工作台 · 0.5
+## 回放工作台 · 0.6
 
 **导出超时了，重试后到底写了几份？** 把 Agent 的说法和存储端回执放在一起检查。不需要模型密钥、数据库或外部服务。在项目根目录使用 Python 3.10 及以上版本：
 
@@ -30,6 +30,23 @@ receiptboundary-studio
 | report.txt | 同名文件阻止创建目录，Agent 在报错后仍宣称成功，没有回执支持。 |
 
 点击 **Import logs**，为每次运行分别选择或拖入下文约定的两份 UTF-8 JSONL 文件，不直接接受任意框架的原始日志。本机进程在内存中核对，刷新恢复演示，Ctrl+C 停止服务。请勿分享临时地址或通过代理暴露服务。导出的 JSON 是两次运行的审计报告，不是可重新导入的事件流。
+
+### 进程重启后接着查
+
+进程退出后内存记录就会消失。如果写入进程退出时观察器还没收到结果，可以改用本机 SQLite 日志。[示例](examples/journal.py) 真实写入文件，模拟响应丢失，再重新打开日志并读回文件。请使用新目录名。
+
+```bash
+python examples/journal.py journal-demo
+receiptboundary-journal inspect journal-demo/capture.sqlite
+receiptboundary-journal export journal-demo/capture.sqlite --output recovered
+receiptboundary-studio --journal journal-demo/capture.sqlite
+```
+
+打开终端打印的本机地址，点 **Refresh journal**。初始界面是演示数据，点击后才读取同一时点已提交的记录，不自动轮询。浏览器不能指定数据库路径。刷新失败时保留原界面。切换快照前请先下载调查笔记。
+
+- 在启动多个写入者前初始化一次：`receiptboundary-journal init run.sqlite --run-id run-1`。各进程用 `from receiptboundary.journal import DurableCapture` 导入，再用 `capture = DurableCapture("run.sqlite", "run-1")` 打开。Agent、观察器、快照和导出接口与内存版一致。
+- 序号代表采集事务提交顺序，**不代表外部写入顺序**。提交结果不确定时不要盲目重试。若崩溃后 SQLite 需要回滚恢复，先用原运行 ID 以可写方式重开可信日志，再进行只读检查。
+- 只使用可信本地文件。未加密、不防篡改，不适合网络共享盘。每库一次运行，至多 4096 个事件、每条数据流 16 MiB。数据库和附属文件都需保密。导出两份文件不是原子操作，中断后请丢弃不完整的导出。日志命令返回 0 表示操作成功，2 表示出错，不代表审计结论。
 
 ### 排查一次数据库提交超时
 

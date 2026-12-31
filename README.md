@@ -12,7 +12,7 @@ a claim's collector-sequence boundary and what appeared by the end of the bundle
 It is not an agent runtime, retry manager, source of truth, or signature verifier.
 No network, models, instruments, or runtime dependencies.
 
-## Replay Studio · 0.5
+## Replay Studio · 0.6
 
 **The export timed out. Did it write twice?** Compare the agent's story with what the store actually recorded. No model key, database or external service. Python 3.10+ from a checkout:
 
@@ -31,6 +31,23 @@ Open the private loopback URL printed in your terminal. Start on **results.csv �
 | report.txt | A file blocks directory creation. A claim follows the error without a receipt. |
 
 **Import logs** accepts a pair of UTF-8 JSONL files per run in the contract below, not arbitrary framework traces. Choose or drop a file into each field. The local process checks them in memory. Reload to reset to the demo. Stop with Ctrl+C. Never share the session URL or expose this desktop tool through a proxy. Exported JSON contains audit reports for both lanes, not a re-importable event stream.
+
+### Keep evidence across process restarts
+
+The in-memory collector disappears on exit. Use a local SQLite journal when an observer may finish after the original writer exits. This [example](examples/journal.py) writes a real file, simulates a lost response and reopens the journal before reading back the file. Start with fresh directory names.
+
+```bash
+python examples/journal.py journal-demo
+receiptboundary-journal inspect journal-demo/capture.sqlite
+receiptboundary-journal export journal-demo/capture.sqlite --output recovered
+receiptboundary-studio --journal journal-demo/capture.sqlite
+```
+
+Open the printed local URL and click **Refresh journal**. The opening view is explicitly a demo. Each click reads a consistent committed prefix, not a live feed. The browser never selects a database path. A failed refresh does not replace the last view. Download any investigation notes before changing snapshots.
+
+- Initialize once before starting producers: `receiptboundary-journal init run.sqlite --run-id run-1`. In each process use `from receiptboundary.journal import DurableCapture` and `capture = DurableCapture("run.sqlite", "run-1")`. It offers the same agent, observer, snapshot and export methods as the in-memory SDK.
+- A commit assigns the collector sequence. This orders recorded events, **not** external writes. An uncertain database commit is not a signal to blindly retry. If a crash left a hot rollback journal, reopen the trusted journal with its original run ID for recovery before read-only inspection.
+- Only use trusted local files. Not encrypted, tamper-proof or intended for shared network filesystems. One run, up to 4,096 events and 16 MiB per stream. Keep the database and side files private. Export writes two files, not an atomic pair; discard interrupted exports. Journal commands return 0 on operation success, 2 on error, not an audit verdict.
 
 ### Investigate a lost commit response
 

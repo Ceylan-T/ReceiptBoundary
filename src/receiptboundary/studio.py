@@ -2,7 +2,9 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import secrets
+import stat
 import sys
 from threading import Lock
 
@@ -18,9 +20,46 @@ POLICY = (
 )
 
 
-def _process(body):
+class JournalSource:
+    """One explicitly configured local file, never a client-supplied path."""
+
+    def __init__(self, path):
+        self.path = Path(path).resolve(strict=True)
+        self.identity = self._identity()
+
+    def _identity(self):
+        info = self.path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            raise InputError("Configured journal must be a regular file.")
+        return info.st_dev, info.st_ino
+
+    def snapshot(self):
+        from .journal import read_snapshot
+
+        try:
+            if self._identity() != self.identity:
+                raise InputError("Configured journal was replaced; restart Studio explicitly.")
+            agent, receipts = read_snapshot(self.path)
+            if self._identity() != self.identity:
+                raise InputError("Configured journal changed identity during capture.")
+        except OSError as exc:
+            raise InputError("Configured journal is unavailable; restart Studio if replaced.") from exc
+        current = build_bundle(agent, receipts)
+        pair = enrich({"current": current, "baseline": None})
+        pair["journal"] = {"snapshot": True, "end_seq": current["report"]["end_seq"],
+                           "events": len(current["events"])}
+        return pair
+
+
+def _process(body, journal=None):
     """Only accept the content of exports. Never resolve paths supplied by a client."""
     obj = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
+    if isinstance(obj, dict) and set(obj) == {"journal_refresh"}:
+        if obj["journal_refresh"] is not True:
+            raise InputError("Expected an explicit journal refresh request.")
+        if journal is None:
+            raise InputError("No journal configured at Studio startup.")
+        return _encode(journal.snapshot())
     if isinstance(obj, dict) and set(obj) == {"case"}:
         from .case import load
         if not isinstance(obj["case"], str):
@@ -116,7 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._error(400, "Incomplete upload.")
                 return
             try:
-                data = _process(body)
+                data = _process(body, self.server.journal)
             except InputError as exc:
                 self._error(422, str(exc)[:512])
                 return
@@ -129,8 +168,13 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class Studio(ThreadingHTTPServer):
-    def __init__(self):
-        self.html = render(demo_bundle()).encode()
+    def __init__(self, journal=None):
+        self.journal = JournalSource(journal) if journal is not None else None
+        # No initial DB read or background polling. Explicitly label demo.
+        initial = demo_bundle()
+        if self.journal is not None:
+            initial["journal"] = {"snapshot": False}
+        self.html = render(initial).encode()
         self.busy = Lock()
         super().__init__(("127.0.0.1", 0), _Handler)
         self.authority = f"127.0.0.1:{self.server_port}"
@@ -139,11 +183,17 @@ class Studio(ThreadingHTTPServer):
 
 
 def main(argv=None):
-    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--journal", type=Path,
+                        help="existing journal for explicit read-only refresh")
+    args = parser.parse_args(argv)
     try:
-        with Studio() as server:
+        with Studio(args.journal) as server:
             print(f"Open locally: {server.origin}{server.route}", flush=True)
             print("Keep this URL private. Stop with Ctrl+C.", flush=True)
+            if args.journal is not None:
+                print("Use Refresh journal to read a snapshot; initial view is the synthetic demo.",
+                      flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

@@ -38,8 +38,9 @@ label{display:block;margin-bottom:8px}input[type=file]{display:block;width:100%;
 @media(max-width:760px){.layout,.cols{grid-template-columns:1fr}.panel{padding:12px}aside #list{max-height:230px;overflow:auto}header span{display:none}.push{margin-left:0}}
 @media print{header,aside,nav,#controls,button#save{display:none}.layout{display:block}.event{break-inside:avoid}}
 </style>
-<header>◈ ReceiptBoundary <span> / REPLAY STUDIO</span><button class="push" id="open" hidden>Import logs</button><button id="brief">Share incident</button><button id="save">Full JSON · sensitive</button></header>
+<header>◈ ReceiptBoundary <span> / REPLAY STUDIO</span><button class="push" id="open" hidden>Import logs</button><button id="journalRefresh" hidden>Refresh journal</button><button id="brief">Share incident</button><button id="save">Full JSON · sensitive</button></header>
 <main>
+<p id="journalStatus" role="status" class="panel" hidden></p>
 <div class="eyebrow">Investigation · Current bundle</div>
 <h1 id="title"></h1>
 <div class="row" id="metrics"></div>
@@ -133,6 +134,18 @@ const flagged = o => verdict(o)!=='Supported';
 const names = {intent:'Intent',tool_outcome:'Tool',claim:'Claim',effect:'Receipt'};
 let bundle, rows, base, selected, mode='timeline', cursor=0, timer;
 let notes=new Map(), notesDirty=false;
+const initialData=JSON.parse($('data').textContent);
+const journalConfigured=initialData.journal?.snapshot===false;
+function journalStatus(data){
+  const status=$('journalStatus');
+  if(!journalConfigured)return;
+  status.hidden=false;
+  status.textContent=data.journal?.snapshot?
+    'Journal snapshot · collector sequence #'+data.journal.end_seq+' · '+data.journal.events+' events. This is a committed prefix, not a live feed.':
+    data.journal?.snapshot===false?
+      'Synthetic demo (not your journal). Select Refresh journal to read a local snapshot.':
+      'Journal configured; displaying a separately imported bundle. Select Refresh journal to return to the journal.';
+}
 const noteLimit=2048, noteLength=1024, notesBytes=2*1024*1024;
 function allowReplaceNotes(){
   return !notesDirty||window.confirm('Discard unsaved investigation bookmarks?');
@@ -242,7 +255,7 @@ function choose(o,i=o.events.length-1) {
 function init(data) {
   if(!allowReplaceNotes())return false;
   notes.clear();notesDirty=false;updateBookmarkLabel();
-  contextFor(data);
+  contextFor(data);journalStatus(data);
   bundle=data;rows=index(data.current);base=data.baseline?index(data.baseline):[];
   $('search').value=''; $('filter').checked=false;mode='timeline';
   $('compare').disabled=!base.length;
@@ -516,6 +529,30 @@ if(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.search
   $('sourceMode').onchange=inputMode;
   $('load').addEventListener('reset',()=>queueMicrotask(inputMode));
   $('open').hidden=false;
+  if(journalConfigured){
+    $('journalRefresh').hidden=false;
+    $('journalRefresh').onclick=async()=>{
+      stop();
+      const button=$('journalRefresh'), status=$('journalStatus'), start=bundle;
+      button.disabled=true;status.textContent='Reading a local journal snapshot…';
+      try{
+        const response=await fetch(location.href,{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({journal_refresh:true})});
+        const result=await response.json();
+        if(!response.ok||result.error||!result.journal?.snapshot)
+          throw Error(result.error||'Invalid journal snapshot');
+        if(bundle!==start)throw Error('View changed while refreshing.');
+        if(start.journal?.snapshot&&JSON.stringify(noteHashes(start))===JSON.stringify(noteHashes(result))){
+          journalStatus(start);status.textContent+=' No new recorded events.';return;
+        }
+        if(!init(result)){
+          journalStatus(bundle);status.textContent+=' Refresh cancelled; existing view and bookmarks retained.';
+        }
+      }catch(err){
+        journalStatus(bundle);status.textContent+=' Refresh failed: '+err.message;
+      }finally{button.disabled=false}
+    };
+  }
   $('open').onclick=()=>{stop();$('error').textContent='';$('importer').showModal()};
   $('cancel').onclick=()=>$('importer').close();
   $('load').onsubmit=async ev=>{
@@ -658,5 +695,5 @@ $('downloadBrief').onclick=()=>{
   const link=document.createElement('a');link.href=url;link.download='incident.md';link.click();
   setTimeout(()=>URL.revokeObjectURL(url),3000);
 };
-init(JSON.parse($('data').textContent));
+init(initialData);
 </script></html>
